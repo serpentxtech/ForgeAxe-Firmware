@@ -128,6 +128,8 @@ ubos_net::ntp_sync_task!();
 
 ubos_api::ota_watchdog_task!();
 
+ubos_api::error_rate_task!();
+
 const MDNS_SERVICES: &[&ubos_mdns::ServiceEntry] =
     ubos_firmware::mdns_services![&ubos_webui::WEBUI_SERVICE, &ubos_api::REST_API_SERVICE];
 
@@ -495,7 +497,7 @@ async fn boot(spawner: Spawner) {
         handles.config
     )));
 
-    // The 16-LED ARGB ring breathes a fixed color. The WS2812 program
+    // The 16-LED ARGB ring follows the operator's lighting settings. The WS2812 program
     // object only parameterizes state machine setup, so it can drop at
     // the end of boot().
     let Pio {
@@ -512,7 +514,13 @@ async fn boot(spawner: Spawner) {
         hw.rgb_data,
         &rgb_program,
     ));
-    spawner.spawn(unwrap!(rgb::rgb_task(status_ring, rgb::COLOR)));
+    spawner.spawn(unwrap!(rgb::lighting_task(
+        status_ring,
+        handles.config,
+        handles.mining,
+        handles.thermal,
+        handles.stratum
+    )));
 
     let config_storage = FlashStorage::new(
         SyncFlash(ubos_rp::ota::shared_blocking_flash(shared_flash, &PARK)),
@@ -631,6 +639,20 @@ async fn boot(spawner: Spawner) {
     )));
 
     spawner.spawn(unwrap!(miner_metrics_task(handles.mining)));
+
+    // The error rate compares valid shares with the work the chips of
+    // `CHIP` should do at their clock.
+    let chip = config::CHIP.chip_descriptor();
+    ubos_api::publish_chip_layout(
+        config::MINING_INFO.asic_count,
+        chip.core_count,
+        chip.frequency_range.min().khz(),
+    );
+    spawner.spawn(unwrap!(error_rate_task(
+        handles.mining,
+        handles.config,
+        &config::BOUNDS
+    )));
 
     info!("waiting for dhcp");
     let config = net::wait_for_config(stack, runners.net).await;

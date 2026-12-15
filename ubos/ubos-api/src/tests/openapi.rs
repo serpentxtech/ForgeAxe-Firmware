@@ -298,6 +298,78 @@ fn operations() -> Vec<Operation> {
                 error(400, "Invalid JSON or validation failed"),
             ],
         },
+        Operation {
+            method: "GET",
+            path: "/api/lighting",
+            summary: "RGB ring lighting settings",
+            auth: Auth::Any,
+            params: &[],
+            request: None,
+            responses: std::vec![ok(
+                "The stored lighting, or the default before one is saved",
+                schema::<ubos_config::LightingConfig>
+            )],
+        },
+        Operation {
+            method: "POST",
+            path: "/api/lighting",
+            summary: "Replace the RGB ring lighting settings",
+            auth: Auth::Csrf,
+            params: &[],
+            request: Some(json_body(schema::<ubos_config::LightingConfig>)),
+            responses: std::vec![
+                ok("Applied and persisted", schema::<Ack>),
+                error(400, "Invalid JSON or a field out of range"),
+            ],
+        },
+        Operation {
+            method: "GET",
+            path: "/api/chip-trims",
+            summary: "Per-chip clock trims",
+            auth: Auth::Any,
+            params: &[],
+            request: None,
+            responses: std::vec![ok(
+                "The trims in force, all zero before any is saved",
+                schema::<ubos_config::ChipTrims>
+            )],
+        },
+        Operation {
+            method: "POST",
+            path: "/api/chip-trims",
+            summary: "Replace the per-chip clock trims",
+            auth: Auth::Csrf,
+            params: &[],
+            request: Some(json_body(schema::<ubos_config::ChipTrims>)),
+            responses: std::vec![
+                ok("Applied to the running chips and persisted", schema::<Ack>),
+                error(400, "Invalid JSON or a trim above 200 MHz"),
+            ],
+        },
+        Operation {
+            method: "GET",
+            path: "/api/error-guard",
+            summary: "Error guard settings",
+            auth: Auth::Any,
+            params: &[],
+            request: None,
+            responses: std::vec![ok(
+                "The settings in force, off before any is saved",
+                schema::<ubos_config::ErrorGuard>
+            )],
+        },
+        Operation {
+            method: "POST",
+            path: "/api/error-guard",
+            summary: "Replace the error guard settings",
+            auth: Auth::Csrf,
+            params: &[],
+            request: Some(json_body(schema::<ubos_config::ErrorGuard>)),
+            responses: std::vec![
+                ok("In force and persisted", schema::<Ack>),
+                error(400, "Invalid JSON or a field out of range"),
+            ],
+        },
         read(
             Route::SystemInfo,
             "System telemetry",

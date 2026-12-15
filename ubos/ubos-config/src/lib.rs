@@ -85,8 +85,11 @@ mod tests_schema;
 
 pub mod api;
 pub mod board;
+pub mod chip_trim;
 pub mod cooling;
+pub mod error_guard;
 pub mod fee;
+pub mod lighting;
 pub mod miner;
 pub mod mining;
 pub mod network;
@@ -101,14 +104,17 @@ use ubos_core::units::{Efficiency, Frequency, Power, Voltage};
 
 pub use api::ApiConfig;
 pub use board::HashboardDefaults;
+pub use chip_trim::{CHIP_TRIM_KEY, ChipTrims, MAX_TRIM_CHIPS, MAX_TRIM_MHZ};
 pub use cooling::{
     BOUNDS as COOLING_BOUNDS, CoolingBounds, CoolingConfig, CoolingInfo, FanMode,
     INFO as COOLING_INFO, PidConfig, PidTarget, Statistic,
 };
+pub use error_guard::{ERROR_GUARD_KEY, ErrorGuard};
 pub use fee::{
     FEE_DEN, FeePool, FeeSlot, FeeWorker, Fixed, MAX_FEE_PERMILLE, MIN_FEE_SLOTS, REPAY_SPACING,
     UNREGISTERED,
 };
+pub use lighting::{BRAND_ORANGE, LIGHTING_KEY, LightingConfig, LightingMode, Rgb};
 pub use miner::{MinerConfig, Tuning};
 pub use mining::{
     DefaultTuning, FrequencyVoltageTarget, MiningBounds, MiningInfo, PowerTarget, TunerInfo,
@@ -264,6 +270,18 @@ impl PendingStatus {
 
 static PENDING_STATUS: PendingStatus = PendingStatus::new();
 
+/// The ring task, the API and a spare.
+const LIGHTING_WATCH_CAPACITY: usize = 3;
+
+/// Watch carrying the lighting the ring shows. Published once at boot,
+/// from the store or the defaults, and after each change.
+type LightingWatch = Watch<CSMutex, LightingConfig, LIGHTING_WATCH_CAPACITY>;
+
+static LIGHTING_WATCH: LightingWatch = Watch::new();
+
+/// Subscription to lighting changes.
+pub type LightingSubscription = Receiver<'static, CSMutex, LightingConfig, LIGHTING_WATCH_CAPACITY>;
+
 pub type ConfigSubscription = Receiver<'static, CSMutex, Config, WATCH_CAPACITY>;
 
 pub type NetworkSubscription = Receiver<'static, CSMutex, NetworkConfig, NETWORK_WATCH_CAPACITY>;
@@ -292,6 +310,43 @@ impl Runner {
 
     pub(crate) async fn next_message(&self) -> Message {
         COMMAND_CHANNEL.receive().await
+    }
+
+    pub(crate) fn publish_lighting(&self, lighting: LightingConfig) {
+        LIGHTING_WATCH.sender().send(lighting);
+    }
+}
+
+impl Handle {
+    /// The lighting last published, or the defaults before the config
+    /// task has read the store.
+    #[must_use]
+    pub fn lighting(&self) -> LightingConfig {
+        LIGHTING_WATCH.try_get().unwrap_or_default()
+    }
+
+    /// The error guard settings in force.
+    #[must_use]
+    pub fn error_guard(&self) -> ErrorGuard {
+        error_guard::current()
+    }
+
+    /// The chip trims in force.
+    #[must_use]
+    pub fn chip_trims(&self) -> ChipTrims {
+        chip_trim::current().1
+    }
+
+    /// A subscription that sees each lighting change.
+    ///
+    /// # Panics
+    ///
+    /// Panics if more than [`LIGHTING_WATCH_CAPACITY`] tasks subscribe.
+    #[must_use]
+    pub fn subscribe_lighting(&self) -> LightingSubscription {
+        LIGHTING_WATCH
+            .receiver()
+            .expect("BUG: lighting subscribers exceed LIGHTING_WATCH_CAPACITY")
     }
 }
 
@@ -783,6 +838,9 @@ pub async fn run<S: Storage>(
     }
     let committed = load_initial(&mut storage, defaults, info, seed).await;
     runner.publish(committed.clone());
+    runner.publish_lighting(lighting::load(&mut storage).await);
+    chip_trim::publish(chip_trim::load(&mut storage).await);
+    error_guard::publish(error_guard::load(&mut storage).await);
     info!("config: started");
 
     preview::run(runner, storage, committed, defaults, info.default_tuning).await
@@ -1153,6 +1211,21 @@ async fn factory_reset<S: Storage>(
 ) -> Config {
     let config = Config::for_board(defaults, default_tuning);
     persist(&config, storage).await;
+    let lighting = LightingConfig::default();
+    if !lighting::store(&lighting, storage).await {
+        warn!("config: lighting store failed during the factory reset");
+    }
+    runner.publish_lighting(lighting);
+    let trims = ChipTrims::default();
+    if !chip_trim::store(&trims, storage).await {
+        warn!("config: chip trim store failed during the factory reset");
+    }
+    chip_trim::publish(trims);
+    let guard = ErrorGuard::default();
+    if !error_guard::store(&guard, storage).await {
+        warn!("config: error guard store failed during the factory reset");
+    }
+    error_guard::publish(guard);
     runner.publish(config.clone());
     info!("config: factory reset to defaults");
     crate::events::factory_reset();

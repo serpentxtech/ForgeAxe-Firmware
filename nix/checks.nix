@@ -222,6 +222,7 @@ let
     test-ubos-mdns.crate = "ubos-mdns";
     test-ubos-net.crate = "ubos-net";
     test-ubos-psu.crate = "ubos-psu";
+    test-ubos-led.crate = "ubos-led";
     test-snapshot.crate = "snapshot";
     test-ubos-eeprom.crate = "ubos-eeprom";
     test-ubos-assets.crate = "ubos-assets";

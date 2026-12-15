@@ -24,6 +24,7 @@ use crate::bm13xx::framing::crc5;
 use crate::chain::MAX_SOLUTIONS_PER_BATCH;
 use crate::test_support::{MockTransport, block_on};
 use crate::{ChainDriver, WorkJob};
+use ubos_core::units::Frequency;
 
 use super::Bm13xxDriver;
 
@@ -475,4 +476,77 @@ fn send_work_with_the_full_mask_after_reset_writes_no_register() {
     }
     .serialize();
     assert_eq!(io.writes.as_slice(), hw_work.as_slice());
+}
+
+/// The bytes the chain clock at `chain` puts on the wire, then each
+/// `(chip, clock)` written to that chip alone.
+fn expected_clock_writes(chain: Frequency, chips: &[(u8, Frequency)]) -> heapless::Vec<u8, 4096> {
+    use crate::bm13xx::chip::ChipProtocol as _;
+    let mut io = MockTransport::new();
+    let mut desync = 0;
+    let mut bus = super::TransportBus {
+        io: &mut io,
+        desync: &mut desync,
+    };
+    block_on(Chip::Bm1370.set_hash_freq(&mut bus, chain)).expect("the chain clock is in range");
+    for &(chip, freq) in chips {
+        block_on(Chip::Bm1370.set_chip_hash_freq(&mut bus, chip, freq))
+            .expect("the chip clock is in range");
+    }
+    io.writes
+}
+
+// One test drives the trims, which are global, so no other test sees
+// them change under it.
+#[test]
+fn chip_trims_run_one_chip_below_the_chain_and_come_back() {
+    let chain = Frequency::from_mhz(750);
+    let mut driver = Bm13xxDriver::new(Chip::Bm1370);
+    driver.chips = 4;
+
+    // No trim: the broadcast alone, as upstream writes it.
+    ubos_config::chip_trim::publish(ubos_config::ChipTrims::default());
+    let mut io = MockTransport::new();
+    block_on(driver.set_frequency(&mut io, chain)).expect("750 MHz is in range");
+    assert_eq!(
+        io.writes.as_slice(),
+        expected_clock_writes(chain, &[]).as_slice()
+    );
+
+    // The third chip trimmed by 25 MHz: the broadcast, then that chip.
+    let mut trims = ubos_config::ChipTrims::default();
+    trims.mhz_down[2] = 25;
+    ubos_config::chip_trim::publish(trims);
+    let mut io = MockTransport::new();
+    block_on(driver.set_frequency(&mut io, chain)).expect("750 MHz is in range");
+    assert_eq!(
+        io.writes.as_slice(),
+        expected_clock_writes(chain, &[(2, Frequency::from_mhz(725))]).as_slice()
+    );
+
+    // The trim taken away while mining: the next job first sets every
+    // chip back to the chain clock.
+    ubos_config::chip_trim::publish(ubos_config::ChipTrims::default());
+    driver.programmed_mask = Some(0x0000);
+    let mut io = MockTransport::new();
+    let job = WorkJob {
+        work_id: 0,
+        nonce_start: 0,
+        nbits: 0x1703_1abc,
+        ntime: 0x6512_3456,
+        version: 0x2000_0000,
+        version_mask: 0,
+        merkle_root: [0x11; 32],
+        prev_hash: [0x22; 32],
+    };
+    block_on(driver.send_work(&mut io, &job)).expect("send_work is infallible for a valid job");
+    let all = expected_clock_writes(chain, &[(0, chain), (1, chain), (2, chain), (3, chain)]);
+    // Skip the broadcast: only the per-chip writes precede the work.
+    let every_chip = &all[expected_clock_writes(chain, &[]).len()..];
+    assert!(io.writes.as_slice().starts_with(every_chip));
+
+    // Applied once: the next job writes no clock.
+    let mut io = MockTransport::new();
+    block_on(driver.send_work(&mut io, &job)).expect("send_work is infallible for a valid job");
+    assert!(!io.writes.as_slice().starts_with(&every_chip[..8]));
 }

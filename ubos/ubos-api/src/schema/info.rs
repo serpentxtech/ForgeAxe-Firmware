@@ -46,6 +46,14 @@ pub struct ApiInfo {
     pub name: &'static str,
     /// Sum of every chain's smoothed hashrate in hashes per second.
     pub hashrate: Hashrate,
+    /// The hashes per second the present chains should do at their clock;
+    /// zero on a board that does not publish its cores.
+    pub expected_hashrate: Hashrate,
+    /// The work the chips lose to errors over a rolling ten-minute window,
+    /// or `null` until the window holds enough shares or while the miner
+    /// does not hash. Its fields are camelCase, as in
+    /// `/api/system/info`.
+    pub error_rate: Option<crate::error_rate::ErrorRate>,
     /// Firmware uptime in whole seconds since boot.
     pub uptime: u64,
     /// Fan speed, or zero where no fan reports. The body carries it as

@@ -725,6 +725,20 @@ main > * {
   color: var(--mute);
 }
 
+/* The error rate on the dashboard: green, amber and red at the bands the
+   benchmark passes and fails a setting at. */
+.v .err-ok {
+  color: var(--green);
+}
+
+.v .err-warn {
+  color: var(--orange);
+}
+
+.v .err-bad {
+  color: var(--red);
+}
+
 /* ---------- Configuration page ----------
    Full-width grid with a 256px sidebar flush against the left viewport
    edge. The ::before pseudo-element paints the panel background for the

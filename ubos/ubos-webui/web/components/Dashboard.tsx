@@ -5,7 +5,7 @@ import { tempKey, useDash } from '../lib/store';
 import { getConfig } from '../lib/api';
 import { fmtHr, fmtUp, fmtPower, fmtVolts } from '../lib/format';
 import { MC_PER_C, MINING_STATE_CLASS, MINING_STATE_LABEL, PAUSE_LABEL, SOURCE_LABEL, SOURCES } from '../lib/types';
-import type { ChainInfo, CoolingConfig, Info, Source, Statistic } from '../lib/types';
+import type { ChainInfo, CoolingConfig, ErrorRate, Info, Source, Statistic } from '../lib/types';
 
 // The colour of each kind's temperature line. The temperature card puts
 // a dot of it before the reading the PID follows.
@@ -77,6 +77,28 @@ interface StatCardProps {
   value: ComponentChildren;
   cls?: string;
   wide?: boolean;
+}
+
+// The error rate reads green under 2 %, amber under 5 % and red above:
+// the bands the benchmark tool passes and fails a setting at.
+function fmtError(rate: ErrorRate | null | undefined): string {
+  if (!rate) return 'collecting…';
+  return (rate.errorMillipercent / 1000).toFixed(2) + ' %';
+}
+
+function errorClass(rate: ErrorRate | null | undefined): string {
+  if (!rate) return '';
+  const percent = rate.errorMillipercent / 1000;
+  return percent < 2 ? 'err-ok' : percent < 5 ? 'err-warn' : 'err-bad';
+}
+
+function errorTitle(rate: ErrorRate | null | undefined): string {
+  if (!rate) return 'Needs about two minutes of mining before it reads.';
+  const noise = 100 / Math.sqrt(Math.max(rate.validShares, 1));
+  return (
+    `±${noise.toFixed(2)} % noise over ${Math.round(rate.windowSeconds / 60)} min: ` +
+    `${rate.validShares} valid of ${rate.expectedShares} expected shares`
+  );
 }
 
 function StatCard({ label, value, cls, wide }: StatCardProps) {
@@ -243,6 +265,17 @@ export default function Dashboard({ shown }: DashboardProps) {
 
       <aside class="side">
         <StatCard label="Real Hashrate" value={fmtHr(info?.hashrate)} />
+        <StatCard
+          label="Error rate (10 min) / Expected"
+          value={
+            <>
+              <span class={errorClass(info?.error_rate)} title={errorTitle(info?.error_rate)}>
+                {fmtError(info?.error_rate)}
+              </span>{' '}
+              / <span>{info?.expected_hashrate ? fmtHr(info.expected_hashrate) : '–'}</span>
+            </>
+          }
+        />
         <StatCard
           label="Temperature / Target"
           value={

@@ -385,16 +385,27 @@ pub trait ChipProtocol {
     /// programs the PLL alone before the baud switch; the counting
     /// number follows on the fast UART via [`Self::set_hcn`].
     async fn set_pll(&self, bus: &mut impl ChipBus, freq: Frequency) -> Result<(), ChipError> {
+        self.set_pll_at(bus, ChipAddress::All, freq).await
+    }
+
+    /// [`Self::set_pll`] for the chips at `address` only, so one chip of
+    /// a chain can run at a clock of its own.
+    async fn set_pll_at(
+        &self,
+        bus: &mut impl ChipBus,
+        address: ChipAddress,
+        freq: Frequency,
+    ) -> Result<(), ChipError> {
         let range = self.descriptor().chip.frequency_range;
         let pll =
             PllParameterReg::from_freq(freq, range).ok_or(ChipError::UnsupportedFrequency(freq))?;
         let fence = Pll0DividerReg::zeroed();
         // The trailing duplicate covers a PLL write that arrives garbled
         // because the PLL itself shifted mid-reception.
-        bus.write_register(ChipAddress::All, fence).await;
-        bus.write_register(ChipAddress::All, pll).await;
-        bus.write_register(ChipAddress::All, fence).await;
-        bus.write_register(ChipAddress::All, pll).await;
+        bus.write_register(address, fence).await;
+        bus.write_register(address, pll).await;
+        bus.write_register(address, fence).await;
+        bus.write_register(address, pll).await;
         Ok(())
     }
 
@@ -410,10 +421,20 @@ pub trait ChipProtocol {
     /// only ever sends it on the fast UART, so bring-up programs it after
     /// the baud switch, never at the boot baud.
     async fn set_hcn(&self, bus: &mut impl ChipBus, freq: Frequency) -> Result<(), ChipError> {
+        self.set_hcn_at(bus, ChipAddress::All, freq).await
+    }
+
+    /// [`Self::set_hcn`] for the chips at `address` only.
+    async fn set_hcn_at(
+        &self,
+        bus: &mut impl ChipBus,
+        address: ChipAddress,
+        freq: Frequency,
+    ) -> Result<(), ChipError> {
         let range = self.descriptor().chip.frequency_range;
         let hcn = HashCountingNumberReg::from_freq(freq, range)
             .ok_or(ChipError::UnsupportedFrequency(freq))?;
-        bus.write_register(ChipAddress::All, hcn).await;
+        bus.write_register(address, hcn).await;
         Ok(())
     }
 
@@ -426,6 +447,19 @@ pub trait ChipProtocol {
     ) -> Result<(), ChipError> {
         self.set_hcn(bus, freq).await?;
         self.set_pll(bus, freq).await?;
+        Ok(())
+    }
+
+    /// [`Self::set_hash_freq`] for one chip, for a chip trimmed below the
+    /// clock of its chain.
+    async fn set_chip_hash_freq(
+        &self,
+        bus: &mut impl ChipBus,
+        chip: u8,
+        freq: Frequency,
+    ) -> Result<(), ChipError> {
+        self.set_hcn_at(bus, ChipAddress::One(chip), freq).await?;
+        self.set_pll_at(bus, ChipAddress::One(chip), freq).await?;
         Ok(())
     }
 }

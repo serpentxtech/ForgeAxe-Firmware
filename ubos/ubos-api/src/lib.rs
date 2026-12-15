@@ -45,6 +45,7 @@ ubos_mdns::declare_service!(
     }
 );
 
+pub mod error_rate;
 pub mod hw_info;
 pub mod ota;
 pub mod rest;
@@ -56,8 +57,10 @@ ubos_events::events! {
     user_requested_start()      info = "User requested mining start",
     user_restart()              warn = "User-requested restart",
     user_cleared_thermal_halt() warn = "User cleared the dangerous-temperature halt",
+    error_guard_lowered(error_tenths: u32, from_mhz: u32, to_mhz: u32) warn = "Error guard: {} tenths of a percent over ten minutes, frequency lowered from {} MHz to {} MHz",
 }
 
+pub use error_rate::{ErrorRate, publish_chip_layout};
 pub use hw_info::{
     HW_STRING_LEN, HashboardIds, HwString, publish_bootloader_version, publish_brand_name,
     publish_fan_controller_version, publish_hashboard_id, publish_hashboard_ids,

@@ -19,7 +19,7 @@
 
 //! Commands to the config task.
 
-use crate::{Config, NetworkConfig, StagedConfig};
+use crate::{ChipTrims, Config, ErrorGuard, LightingConfig, NetworkConfig, StagedConfig};
 
 /// A command to the config task. `Update` carries a whole `Config` and
 /// sizes the enum; there is no `alloc` to box it.
@@ -49,4 +49,13 @@ pub enum Message {
     /// OTA handler reboots into the image next, so the task stores nothing
     /// after it: a later write would replace the record the image reads.
     Downgrade(StagedConfig),
+    /// Store and publish the lighting of the LED ring. The sender has
+    /// validated it.
+    SetLighting(LightingConfig),
+    /// Store and put in force the per-chip clock trims. The sender has
+    /// validated them.
+    SetChipTrims(ChipTrims),
+    /// Store and put in force the error guard settings. The sender has
+    /// validated them.
+    SetErrorGuard(ErrorGuard),
 }

@@ -42,7 +42,7 @@ use ubos_mining::stats::ChainPresence;
 
 /// Pinned exactly, so a field addition that still fits the buffer is
 /// noticed here.
-const WORST_CASE_INFO_BODY_LEN: usize = 1697;
+const WORST_CASE_INFO_BODY_LEN: usize = 1895;
 
 /// A `&'static str` of `len` copies of `text`. [`ApiInfo`] takes
 /// `&'static str`, and a leak in a test costs nothing.
@@ -69,6 +69,13 @@ fn api_info_body_fits_in_buffer() {
     let info = ApiInfo {
         name: leaked("A", 42),
         hashrate: Hashrate::from_hps(u64::MAX),
+        expected_hashrate: Hashrate::from_hps(u64::MAX),
+        error_rate: Some(crate::error_rate::ErrorRate {
+            window_seconds: u64::MAX,
+            valid_shares: u64::MAX,
+            expected_shares: u64::MAX,
+            error_millipercent: i32::MIN,
+        }),
         uptime: u64::MAX,
         fan_rpm: FanRpm::from_rpm(u32::MAX),
         fan_pwm: FanPwm::FULL,
@@ -123,6 +130,11 @@ fn api_info_body_fits_in_buffer() {
     let mut expected = std::format!(
         "{{\"name\":\"{board_name}\",\
          \"hashrate\":{max_u64},\
+         \"expected_hashrate\":{max_u64},\
+         \"error_rate\":{{\"windowSeconds\":{max_u64},\
+         \"validShares\":{max_u64},\
+         \"expectedShares\":{max_u64},\
+         \"errorMillipercent\":-2147483648}},\
          \"uptime\":{max_u64},\
          \"fan_rpm\":{max_u32},\
          \"fan_pwm\":100,\
@@ -202,6 +214,8 @@ fn api_info_without_ota_leaves_the_key_out() {
     let info = ApiInfo {
         name: "board",
         hashrate: Hashrate::default(),
+        expected_hashrate: Hashrate::default(),
+        error_rate: None,
         uptime: 0,
         fan_rpm: FanRpm::default(),
         fan_pwm: FanPwm::default(),

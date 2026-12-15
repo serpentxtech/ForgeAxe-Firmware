@@ -31,10 +31,23 @@ export interface ChainInfo {
   pool?: number | null;
 }
 
+/** The error rate of `GET /api/info`, over a rolling window. */
+export interface ErrorRate {
+  windowSeconds: number;
+  validShares: number;
+  expectedShares: number;
+  /** Thousandths of a percent: 1500 is 1.5 %. */
+  errorMillipercent: number;
+}
+
 /** `GET /api/info` — the body the dashboard polls every two seconds. */
 export interface Info {
   name: string;
   hashrate?: number;
+  /** The H/s the chains should do at their clock; 0 where the board does not say. */
+  expected_hashrate?: number;
+  /** Work lost to errors over a rolling ten-minute window; `null` until it holds enough shares. */
+  error_rate?: ErrorRate | null;
   uptime?: number;
   fan_rpm?: number;
   fan_pwm?: number;

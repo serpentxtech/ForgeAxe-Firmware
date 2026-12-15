@@ -134,8 +134,10 @@ fn index_payload_logout_is_post_form() {
 #[test]
 fn index_payload_size_within_budget() {
     // The bound guards against a minifier no-op or an accidental ship of
-    // uncompressed bytes.
-    const MAX_GZ_BYTES: usize = 28 * 1024;
+    // uncompressed bytes. The lighting, error-rate and chip-trim panels
+    // took the bundle past the upstream 28 KiB; a minifier no-op would
+    // still be several times over this.
+    const MAX_GZ_BYTES: usize = 32 * 1024;
     assert!(
         crate::INDEX_HTML_GZ.len() <= MAX_GZ_BYTES,
         "gz payload {} exceeds budget {}",

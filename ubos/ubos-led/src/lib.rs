@@ -29,4 +29,5 @@
 #![no_std]
 
 pub mod blink;
+pub mod lighting;
 pub mod rgb;

@@ -133,6 +133,23 @@
             },
             "type": "array"
           },
+          "error_rate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorRate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The work the chips lose to errors over a rolling ten-minute window,\nor `null` until the window holds enough shares or while the miner\ndoes not hash. Its fields are camelCase, as in\n`/api/system/info`."
+          },
+          "expected_hashrate": {
+            "description": "The hashes per second the present chains should do at their clock;\nzero on a board that does not publish its cores.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "fan_pwm": {
             "description": "Fan PWM duty cycle, or zero where no fan reports. The body carries\nit as integer percent.",
             "format": "uint8",
@@ -280,6 +297,8 @@
         "required": [
           "name",
           "hashrate",
+          "expected_hashrate",
+          "error_rate",
           "uptime",
           "fan_rpm",
           "fan_pwm",
@@ -538,6 +557,27 @@
           }
         ]
       },
+      "ChipTrims": {
+        "description": "How far below the chain clock each chip runs, by its place on the\nchain.",
+        "properties": {
+          "mhz_down": {
+            "description": "MHz below the chain clock, from the first chip on the chain to the\neighth; 0 to 200 each, 0 for a chip at the chain clock. A chip is\nnever set below the lowest clock it supports.",
+            "items": {
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 8,
+            "minItems": 8,
+            "type": "array"
+          }
+        },
+        "required": [
+          "mhz_down"
+        ],
+        "type": "object"
+      },
       "ConfigUpdate": {
         "description": "Partial-update wire shape for `GET` and `POST /api/config`.\n\nEvery key is optional, so a caller can patch one section at a time\nwithout round-tripping unrelated state. A missing key leaves that\nsection unchanged; the POST handler merges only the keys present into\nthe running config. A GET response carries every section with\n`api.password` blanked, so the stored secret never leaves the device.",
         "properties": {
@@ -748,6 +788,78 @@
             "type": "object"
           }
         ]
+      },
+      "ErrorGuard": {
+        "description": "When the guard steps the frequency down, and how far.",
+        "properties": {
+          "enabled": {
+            "description": "Whether the guard acts. Off by default.",
+            "type": "boolean"
+          },
+          "floor_mhz": {
+            "description": "The guard never sets the frequency below this, in MHz. 250 to 1000.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "limit_tenths": {
+            "description": "The error rate over a full ten-minute window that triggers a step,\nin tenths of a percent: 50 is 5 %. 10 to 500.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "step_mhz": {
+            "description": "How far one step lowers the frequency, in MHz. 5 to 100.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "limit_tenths",
+          "step_mhz",
+          "floor_mhz"
+        ],
+        "type": "object"
+      },
+      "ErrorRate": {
+        "description": "The error rate over the window, as `GET /api/system/info` reports it.",
+        "properties": {
+          "errorMillipercent": {
+            "description": "The work lost, in thousandths of a percent: 1500 is 1.5 %. Negative\nwhen luck returned more shares than expected; its noise is about\n`100 / sqrt(validShares)` percent.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "expectedShares": {
+            "description": "Shares at difficulty 1 the chips should have returned in the window\nat the clock they ran.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "validShares": {
+            "description": "Valid shares at difficulty 1 counted in the window.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "windowSeconds": {
+            "description": "Seconds between the first and the last sample of the window.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "windowSeconds",
+          "validShares",
+          "expectedShares",
+          "errorMillipercent"
+        ],
+        "type": "object"
       },
       "EventDefJson": {
         "description": "One catalog entry: how to decode a record with this `code`.",
@@ -973,6 +1085,91 @@
           "chainsPresent"
         ],
         "type": "object"
+      },
+      "LightingConfig": {
+        "description": "The settings of the ring.",
+        "properties": {
+          "brightness": {
+            "description": "Peak brightness in percent, 0 to 100.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "color": {
+            "$ref": "#/components/schemas/Rgb",
+            "description": "The colour of the solid, breathing and status modes."
+          },
+          "cool_c": {
+            "description": "The chip temperature the gradient starts from as green.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "hot_c": {
+            "description": "The chip temperature the gradient reaches red at.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/LightingMode",
+            "description": "What the ring shows."
+          },
+          "period_ds": {
+            "description": "One breath, in tenths of a second, 5 to 100.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "share_flash": {
+            "description": "Flash the ring white for an instant on each share a pool accepts.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "color",
+          "brightness",
+          "period_ds",
+          "share_flash",
+          "cool_c",
+          "hot_c"
+        ],
+        "type": "object"
+      },
+      "LightingMode": {
+        "description": "What the ring shows.",
+        "oneOf": [
+          {
+            "const": "Off",
+            "description": "Dark.",
+            "type": "string"
+          },
+          {
+            "const": "Solid",
+            "description": "The colour, steady.",
+            "type": "string"
+          },
+          {
+            "const": "Breathe",
+            "description": "The colour, rising and falling over the period.",
+            "type": "string"
+          },
+          {
+            "const": "Status",
+            "description": "The colour while mining. Other states take their own colours:\nblue while waiting for a pool, amber while starting, red when\nstopped or held by a danger limit.",
+            "type": "string"
+          },
+          {
+            "const": "Temperature",
+            "description": "A gradient from green to red over the hottest chip temperature.",
+            "type": "string"
+          }
+        ]
       },
       "MinerConfig": {
         "description": "Miner-level tuning configuration.",
@@ -1610,6 +1807,38 @@
           }
         ]
       },
+      "Rgb": {
+        "description": "One colour, eight bits per channel.",
+        "properties": {
+          "b": {
+            "description": "Blue.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "g": {
+            "description": "Green.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "r": {
+            "description": "Red.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "r",
+          "g",
+          "b"
+        ],
+        "type": "object"
+      },
       "Source": {
         "description": "What a temperature reading measures. `ubos-thermal` publishes each\nkind under its own series name.",
         "oneOf": [
@@ -1687,6 +1916,23 @@
           "defaultVoltageMv": {
             "description": "Default ASIC core voltage programmed at boot. The body carries it\nas integer millivolts under `defaultVoltageMv`.",
             "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "errorRate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorRate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The work the chips lose to errors over a rolling ten-minute window,\nor `null` until the window holds enough shares or while the miner\ndoes not hash."
+          },
+          "expectedHashrate": {
+            "description": "The hashes per second the running chains should do at their\ncurrent clock: frequency times cores times chips. Zero on a board\nthat does not publish its cores.",
+            "format": "uint64",
             "minimum": 0,
             "type": "integer"
           },
@@ -1802,6 +2048,8 @@
           "build",
           "hostname",
           "hashrate",
+          "expectedHashrate",
+          "errorRate",
           "uptimeSeconds",
           "fanSpeedRpm",
           "fanPwmPercent",
@@ -2256,6 +2504,109 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/chip-trims": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChipTrims"
+                }
+              }
+            },
+            "description": "The trims in force, all zero before any is saved"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericResponse"
+                }
+              }
+            },
+            "description": "Not on the allow-list or not authenticated"
+          },
+          "405": {
+            "description": "Method not allowed on this path"
+          }
+        },
+        "summary": "Per-chip clock trims"
+      },
+      "post": {
+        "parameters": [
+          {
+            "description": "Required for a session client; a Basic client is exempt.",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChipTrims"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ack"
+                }
+              }
+            },
+            "description": "Applied to the running chips and persisted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericResponse"
+                }
+              }
+            },
+            "description": "Invalid JSON or a trim above 200 MHz"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericResponse"
+                }
+              }
+            },
+            "description": "Not on the allow-list or not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericResponse"
+                }
+              }
+            },
+            "description": "CSRF token invalid or missing"
+          },
+          "405": {
+            "description": "Method not allowed on this path"
+          },
+          "413": {
+            "description": "Body exceeds the request buffer"
+          }
+        },
+        "summary": "Replace the per-chip clock trims"
+      }
+    },
     "/api/config": {
       "get": {
         "parameters": [],
@@ -2369,6 +2720,109 @@
         "summary": "Partial configuration update"
       }
     },
+    "/api/error-guard": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorGuard"
+                }
+              }
+            },
+            "description": "The settings in force, off before any is saved"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericResponse"
+                }
+              }
+            },
+            "description": "Not on the allow-list or not authenticated"
+          },
+          "405": {
+            "description": "Method not allowed on this path"
+          }
+        },
+        "summary": "Error guard settings"
+      },
+      "post": {
+        "parameters": [
+          {
+            "description": "Required for a session client; a Basic client is exempt.",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorGuard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ack"
+                }
+              }
+            },
+            "description": "In force and persisted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericResponse"
+                }
+              }
+            },
+            "description": "Invalid JSON or a field out of range"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericResponse"
+                }
+              }
+            },
+            "description": "Not on the allow-list or not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericResponse"
+                }
+              }
+            },
+            "description": "CSRF token invalid or missing"
+          },
+          "405": {
+            "description": "Method not allowed on this path"
+          },
+          "413": {
+            "description": "Body exceeds the request buffer"
+          }
+        },
+        "summary": "Replace the error guard settings"
+      }
+    },
     "/api/info": {
       "get": {
         "parameters": [],
@@ -2408,6 +2862,109 @@
           }
         },
         "summary": "Dashboard telemetry poll"
+      }
+    },
+    "/api/lighting": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LightingConfig"
+                }
+              }
+            },
+            "description": "The stored lighting, or the default before one is saved"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericResponse"
+                }
+              }
+            },
+            "description": "Not on the allow-list or not authenticated"
+          },
+          "405": {
+            "description": "Method not allowed on this path"
+          }
+        },
+        "summary": "RGB ring lighting settings"
+      },
+      "post": {
+        "parameters": [
+          {
+            "description": "Required for a session client; a Basic client is exempt.",
+            "in": "header",
+            "name": "X-CSRF-Token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LightingConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ack"
+                }
+              }
+            },
+            "description": "Applied and persisted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericResponse"
+                }
+              }
+            },
+            "description": "Invalid JSON or a field out of range"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericResponse"
+                }
+              }
+            },
+            "description": "Not on the allow-list or not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenericResponse"
+                }
+              }
+            },
+            "description": "CSRF token invalid or missing"
+          },
+          "405": {
+            "description": "Method not allowed on this path"
+          },
+          "413": {
+            "description": "Body exceeds the request buffer"
+          }
+        },
+        "summary": "Replace the RGB ring lighting settings"
       }
     },
     "/api/system": {

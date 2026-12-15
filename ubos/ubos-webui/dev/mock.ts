@@ -37,6 +37,8 @@ function info() {
     // named one would disagree with it.
     name: 'Mock Board',
     hashrate,
+    expected_hashrate: Math.round(hashrate * 1.02),
+    error_rate: { windowSeconds: 600, validShares: 1400, expectedShares: 1428, errorMillipercent: 1960 },
     uptime,
     fan_rpm: 4200,
     fan_pwm: 65,
@@ -253,6 +255,12 @@ export function mockApi(): Middleware {
       case '/api/system/network': return send(res, NETWORK);
       case '/api/system/events': return send(res, EVENTS);
       case '/api/system/events/catalog': return send(res, EVENTS_CATALOG);
+      case '/api/lighting': return send(res, {
+        mode: 'Breathe', color: { r: 235, g: 99, b: 7 }, brightness: 38, period_ds: 30,
+        share_flash: false, cool_c: 60, hot_c: 95,
+      });
+      case '/api/error-guard': return send(res, { enabled: false, limit_tenths: 50, step_mhz: 25, floor_mhz: 500 });
+      case '/api/chip-trims': return send(res, { mhz_down: [0, 0, 25, 0, 0, 0, 0, 0] });
       default:
         res.statusCode = 404;
         res.setHeader('Content-Type', 'application/json');

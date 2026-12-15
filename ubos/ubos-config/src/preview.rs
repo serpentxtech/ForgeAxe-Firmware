@@ -184,6 +184,36 @@ impl<S: Storage> Context<'_, S> {
         ubos_core::reboot::request_reboot();
     }
 
+    /// Store and publish the lighting. A failed store still publishes,
+    /// so the ring follows the change until the next boot.
+    async fn set_lighting(&mut self, lighting: crate::LightingConfig) {
+        if !crate::lighting::store(&lighting, &mut self.storage).await {
+            warn!("config: lighting store failed, publishing in-memory only");
+        }
+        self.runner.publish_lighting(lighting);
+        info!("config: lighting updated");
+    }
+
+    /// Store the chip trims and put them in force. A failed store still
+    /// puts them in force, until the next boot.
+    async fn set_chip_trims(&mut self, trims: crate::ChipTrims) {
+        if !crate::chip_trim::store(&trims, &mut self.storage).await {
+            warn!("config: chip trim store failed, in force until reboot only");
+        }
+        crate::chip_trim::publish(trims);
+        info!("config: chip trims updated");
+    }
+
+    /// Store the error guard settings and put them in force. A failed
+    /// store still puts them in force, until the next boot.
+    async fn set_error_guard(&mut self, guard: crate::ErrorGuard) {
+        if !crate::error_guard::store(&guard, &mut self.storage).await {
+            warn!("config: error guard store failed, in force until reboot only");
+        }
+        crate::error_guard::publish(guard);
+        info!("config: error guard updated");
+    }
+
     /// Store the record that the image an OTA staged reads, answer the
     /// handler, and drop every later command, so no write replaces that
     /// record before the handler reboots the board.
@@ -230,6 +260,9 @@ impl<S: Storage> State<Context<'_, S>> for Settled {
             Message::RevertNetwork => info!("config: revert network with nothing pending"),
             Message::FactoryReset => context.factory_reset().await,
             Message::Downgrade(staged) => context.downgrade(staged).await,
+            Message::SetLighting(lighting) => context.set_lighting(lighting).await,
+            Message::SetChipTrims(trims) => context.set_chip_trims(trims).await,
+            Message::SetErrorGuard(guard) => context.set_error_guard(guard).await,
         }
         SettledNext::Stay(self)
     }
@@ -300,6 +333,18 @@ impl Pending {
                 // The downgrade never returns, so the status clears here.
                 clear_pending_status();
                 context.downgrade(staged).await
+            }
+            Message::SetLighting(lighting) => {
+                context.set_lighting(lighting).await;
+                PendingNext::Stay(self)
+            }
+            Message::SetChipTrims(trims) => {
+                context.set_chip_trims(trims).await;
+                PendingNext::Stay(self)
+            }
+            Message::SetErrorGuard(guard) => {
+                context.set_error_guard(guard).await;
+                PendingNext::Stay(self)
             }
         }
     }

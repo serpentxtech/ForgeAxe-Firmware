@@ -74,7 +74,7 @@ mod tests;
 /// array at `MAX_CHAINS`, and pins its length under this size, so a new
 /// field that outgrows the buffer fails there instead of truncating the
 /// tail.
-const API_INFO_BODY_BUFFER_SIZE: usize = 1792;
+const API_INFO_BODY_BUFFER_SIZE: usize = 2048;
 
 const CONFIG_ACK_BODY: &[u8] = b"{\"ok\":true}";
 
@@ -109,6 +109,10 @@ const CONFIG_ACK_BODY: &[u8] = b"{\"ok\":true}";
 /// connections. If you increase this constant, audit task-stack sizing for
 /// all ubos-api consumers.
 const CONFIG_RESPONSE_BUFFER_SIZE: usize = 3072;
+
+/// `GET /api/lighting`, `/api/chip-trims` and `/api/error-guard` bodies:
+/// a few short fields, well under this.
+const LIGHTING_RESPONSE_BUFFER_SIZE: usize = 256;
 
 /// Buffer for POST and PATCH bodies. Tracks [`CONFIG_RESPONSE_BUFFER_SIZE`]
 /// so the widest body this API serves is one it accepts back. A larger
@@ -195,6 +199,13 @@ impl RestApiService {
         ApiInfo {
             name: self.board_name,
             hashrate: chains.machine_hashrate(),
+            expected_hashrate: crate::error_rate::expected_hashrate(
+                chains
+                    .iter()
+                    .filter(|chain| chain.presence.is_present())
+                    .map(|chain| chain.frequency.khz()),
+            ),
+            error_rate: crate::error_rate::error_rate(),
             uptime: Instant::now().as_secs(),
             fan_rpm: fan.map_or_else(FanRpm::default, |f| f.rpm),
             fan_pwm: fan.map_or_else(FanPwm::default, |f| f.pwm),
@@ -469,7 +480,119 @@ impl Service for RestApiService {
                     .await;
                 write_json_response(connection, Status::OK, CONFIG_ACK_BODY).await
             }
-            (_, "/api/info" | "/api/config") => {
+            ("GET", "/api/lighting") => {
+                let lighting = self.config.lighting();
+                let mut body_buf = [0u8; LIGHTING_RESPONSE_BUFFER_SIZE];
+                let serialize_result = serde_json_core::ser::to_slice(&lighting, &mut body_buf);
+                let (status, body): (Status, &[u8]) = if let Ok(length) = serialize_result {
+                    (Status::OK, &body_buf[..length])
+                } else {
+                    warn!("lighting: failed to serialize the response");
+                    (
+                        Status::INTERNAL_SERVER_ERROR,
+                        b"{\"message\":\"serialization error\"}",
+                    )
+                };
+                write_json_response(connection, status, body).await
+            }
+            ("POST", "/api/lighting") => {
+                let Ok((lighting, _)) =
+                    serde_json_core::de::from_slice::<ubos_config::LightingConfig>(body)
+                else {
+                    warn!("lighting: rejected POST /api/lighting with invalid JSON");
+                    return write_message(
+                        connection,
+                        Status::BAD_REQUEST.with_message("invalid lighting JSON"),
+                    )
+                    .await;
+                };
+                if let Err(reason) = lighting.validate() {
+                    warn!("lighting: rejected POST /api/lighting: {}", reason);
+                    return write_message(connection, Status::BAD_REQUEST.with_message(reason))
+                        .await;
+                }
+                self.config
+                    .send(ubos_config::Message::SetLighting(lighting))
+                    .await;
+                write_json_response(connection, Status::OK, CONFIG_ACK_BODY).await
+            }
+            ("GET", "/api/chip-trims") => {
+                let trims = self.config.chip_trims();
+                let mut body_buf = [0u8; LIGHTING_RESPONSE_BUFFER_SIZE];
+                let serialize_result = serde_json_core::ser::to_slice(&trims, &mut body_buf);
+                let (status, body): (Status, &[u8]) = if let Ok(length) = serialize_result {
+                    (Status::OK, &body_buf[..length])
+                } else {
+                    warn!("chip trims: failed to serialize the response");
+                    (
+                        Status::INTERNAL_SERVER_ERROR,
+                        b"{\"message\":\"serialization error\"}",
+                    )
+                };
+                write_json_response(connection, status, body).await
+            }
+            ("POST", "/api/chip-trims") => {
+                let Ok((trims, _)) =
+                    serde_json_core::de::from_slice::<ubos_config::ChipTrims>(body)
+                else {
+                    warn!("chip trims: rejected POST /api/chip-trims with invalid JSON");
+                    return write_message(
+                        connection,
+                        Status::BAD_REQUEST.with_message("invalid chip trim JSON"),
+                    )
+                    .await;
+                };
+                if let Err(reason) = trims.validate() {
+                    warn!("chip trims: rejected POST /api/chip-trims: {}", reason);
+                    return write_message(connection, Status::BAD_REQUEST.with_message(reason))
+                        .await;
+                }
+                self.config
+                    .send(ubos_config::Message::SetChipTrims(trims))
+                    .await;
+                write_json_response(connection, Status::OK, CONFIG_ACK_BODY).await
+            }
+            ("GET", "/api/error-guard") => {
+                let guard = self.config.error_guard();
+                let mut body_buf = [0u8; LIGHTING_RESPONSE_BUFFER_SIZE];
+                let serialize_result = serde_json_core::ser::to_slice(&guard, &mut body_buf);
+                let (status, body): (Status, &[u8]) = if let Ok(length) = serialize_result {
+                    (Status::OK, &body_buf[..length])
+                } else {
+                    warn!("error guard: failed to serialize the response");
+                    (
+                        Status::INTERNAL_SERVER_ERROR,
+                        b"{\"message\":\"serialization error\"}",
+                    )
+                };
+                write_json_response(connection, status, body).await
+            }
+            ("POST", "/api/error-guard") => {
+                let Ok((guard, _)) =
+                    serde_json_core::de::from_slice::<ubos_config::ErrorGuard>(body)
+                else {
+                    warn!("error guard: rejected POST /api/error-guard with invalid JSON");
+                    return write_message(
+                        connection,
+                        Status::BAD_REQUEST.with_message("invalid error guard JSON"),
+                    )
+                    .await;
+                };
+                if let Err(reason) = guard.validate() {
+                    warn!("error guard: rejected POST /api/error-guard: {}", reason);
+                    return write_message(connection, Status::BAD_REQUEST.with_message(reason))
+                        .await;
+                }
+                self.config
+                    .send(ubos_config::Message::SetErrorGuard(guard))
+                    .await;
+                write_json_response(connection, Status::OK, CONFIG_ACK_BODY).await
+            }
+            (
+                _,
+                "/api/info" | "/api/config" | "/api/lighting" | "/api/chip-trims"
+                | "/api/error-guard",
+            ) => {
                 write_status_only(
                     connection,
                     Status::METHOD_NOT_ALLOWED,

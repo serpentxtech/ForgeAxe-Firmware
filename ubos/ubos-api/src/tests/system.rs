@@ -669,6 +669,13 @@ fn serialize_system_info_with_ota(
         build,
         hostname: "test",
         hashrate: Hashrate::default(),
+        expected_hashrate: Hashrate::from_hps(u64::MAX),
+        error_rate: Some(crate::error_rate::ErrorRate {
+            window_seconds: u64::MAX,
+            valid_shares: u64::MAX,
+            expected_shares: u64::MAX,
+            error_millipercent: i32::MIN,
+        }),
         uptime_seconds: 0,
         fan_speed: FanRpm::from_rpm(u32::MAX),
         fan_pwm: FanPwm::FULL,
@@ -780,7 +787,7 @@ fn system_info_hw_info_serializes_published_versions() {
 
 /// Pinned exactly, so a field addition that still fits the buffer is
 /// noticed here; the `const` block keeps it under `SCRATCH_SIZE`.
-const WORST_CASE_SYSTEM_INFO_LEN: usize = 1619;
+const WORST_CASE_SYSTEM_INFO_LEN: usize = 1815;
 const _: () = assert!(WORST_CASE_SYSTEM_INFO_LEN <= super::SCRATCH_SIZE);
 
 // The scratch buffer `system.rs` serializes into must hold the largest

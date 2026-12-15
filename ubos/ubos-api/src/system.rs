@@ -59,7 +59,8 @@ mod tests;
 /// 950 bytes with all string fields at their maximums: a ~600-byte base
 /// plus roughly 350 bytes for `hwInfo`, whose string fields (bootloader
 /// and fan-controller versions, PSU model, three hashboard serials) each
-/// hold up to `HW_STRING_LEN` characters, and the build id.
+/// hold up to `HW_STRING_LEN` characters, and the build id. The error
+/// rate adds about 200 bytes at its widest.
 /// The build id is written through a JSON string escaper, so its worst
 /// case is twice `crate::ota::MAX_BUILD_ID_LEN` rather than that bound
 /// itself: the build environment can hand the id whole with a quote or a
@@ -300,6 +301,13 @@ where
         build,
         hostname,
         hashrate: hashrate_hps,
+        expected_hashrate: crate::error_rate::expected_hashrate(
+            chain_stats
+                .iter()
+                .filter(|chain| chain.presence.is_present())
+                .map(|chain| chain.frequency.khz()),
+        ),
+        error_rate: crate::error_rate::error_rate(),
         uptime_seconds,
         fan_speed,
         fan_pwm,

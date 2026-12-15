@@ -127,6 +127,14 @@ pub struct SystemInfo<'response> {
     pub hostname: &'response str,
     /// EWMA-smoothed mining rate in hashes per second.
     pub hashrate: Hashrate,
+    /// The hashes per second the running chains should do at their
+    /// current clock: frequency times cores times chips. Zero on a board
+    /// that does not publish its cores.
+    pub expected_hashrate: Hashrate,
+    /// The work the chips lose to errors over a rolling ten-minute window,
+    /// or `null` until the window holds enough shares or while the miner
+    /// does not hash.
+    pub error_rate: Option<crate::error_rate::ErrorRate>,
     /// Firmware uptime in whole seconds since boot.
     pub uptime_seconds: u64,
     /// Fan rotational speed; zero if no fan is present. The body carries
