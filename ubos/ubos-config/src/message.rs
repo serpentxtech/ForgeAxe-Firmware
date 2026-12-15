@@ -19,7 +19,7 @@
 
 //! Commands to the config task.
 
-use crate::{ChipTrims, Config, ErrorGuard, LightingConfig, NetworkConfig, StagedConfig};
+use crate::{Config, ErrorGuard, LightingConfig, NetworkConfig, StagedConfig};
 
 /// A command to the config task. `Update` carries a whole `Config` and
 /// sizes the enum; there is no `alloc` to box it.
@@ -52,10 +52,15 @@ pub enum Message {
     /// Store and publish the lighting of the LED ring. The sender has
     /// validated it.
     SetLighting(LightingConfig),
-    /// Store and put in force the per-chip clock trims. The sender has
-    /// validated them.
-    SetChipTrims(ChipTrims),
     /// Store and put in force the error guard settings. The sender has
     /// validated them.
     SetErrorGuard(ErrorGuard),
+    /// The error guard's step: lower a fixed tuning from `from` to `to`,
+    /// persist and publish it without reconnecting the pools. Applied
+    /// only while the committed tuning is fixed at `from`, so a change the
+    /// operator made meanwhile wins.
+    LowerFixedFrequency {
+        from: ubos_core::units::Frequency,
+        to: ubos_core::units::Frequency,
+    },
 }

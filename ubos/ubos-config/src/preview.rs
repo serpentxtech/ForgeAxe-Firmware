@@ -194,16 +194,6 @@ impl<S: Storage> Context<'_, S> {
         info!("config: lighting updated");
     }
 
-    /// Store the chip trims and put them in force. A failed store still
-    /// puts them in force, until the next boot.
-    async fn set_chip_trims(&mut self, trims: crate::ChipTrims) {
-        if !crate::chip_trim::store(&trims, &mut self.storage).await {
-            warn!("config: chip trim store failed, in force until reboot only");
-        }
-        crate::chip_trim::publish(trims);
-        info!("config: chip trims updated");
-    }
-
     /// Store the error guard settings and put them in force. A failed
     /// store still puts them in force, until the next boot.
     async fn set_error_guard(&mut self, guard: crate::ErrorGuard) {
@@ -212,6 +202,28 @@ impl<S: Storage> Context<'_, S> {
         }
         crate::error_guard::publish(guard);
         info!("config: error guard updated");
+    }
+
+    /// Lower the committed fixed tuning from `from` to `to`, when it still
+    /// holds `from`; see [`Message::LowerFixedFrequency`].
+    async fn lower_fixed_frequency(
+        &mut self,
+        from: ubos_core::units::Frequency,
+        to: ubos_core::units::Frequency,
+    ) {
+        let crate::Tuning::Fixed(target) = self.committed.miner.tuning else {
+            info!("config: guard step dropped, the tuning is no longer fixed");
+            return;
+        };
+        if target.frequency != from || to >= from {
+            info!("config: guard step dropped, the frequency changed meanwhile");
+            return;
+        }
+        self.committed.miner.tuning = crate::Tuning::Fixed(crate::FrequencyVoltageTarget {
+            frequency: to,
+            ..target
+        });
+        crate::set_tuning(self.runner, &self.committed, &mut self.storage).await;
     }
 
     /// Store the record that the image an OTA staged reads, answer the
@@ -261,8 +273,10 @@ impl<S: Storage> State<Context<'_, S>> for Settled {
             Message::FactoryReset => context.factory_reset().await,
             Message::Downgrade(staged) => context.downgrade(staged).await,
             Message::SetLighting(lighting) => context.set_lighting(lighting).await,
-            Message::SetChipTrims(trims) => context.set_chip_trims(trims).await,
             Message::SetErrorGuard(guard) => context.set_error_guard(guard).await,
+            Message::LowerFixedFrequency { from, to } => {
+                context.lower_fixed_frequency(from, to).await;
+            }
         }
         SettledNext::Stay(self)
     }
@@ -338,12 +352,12 @@ impl Pending {
                 context.set_lighting(lighting).await;
                 PendingNext::Stay(self)
             }
-            Message::SetChipTrims(trims) => {
-                context.set_chip_trims(trims).await;
-                PendingNext::Stay(self)
-            }
             Message::SetErrorGuard(guard) => {
                 context.set_error_guard(guard).await;
+                PendingNext::Stay(self)
+            }
+            Message::LowerFixedFrequency { from, to } => {
+                context.lower_fixed_frequency(from, to).await;
                 PendingNext::Stay(self)
             }
         }

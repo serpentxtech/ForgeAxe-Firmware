@@ -111,13 +111,6 @@ pub struct Bm13xxDriver {
     /// fail their own difficulty check and are dropped, never
     /// mis-submitted.
     programmed_mask: Option<u16>,
-    /// Chips the chain was configured with.
-    chips: u8,
-    /// The clock last set for the whole chain, or `None` before the first
-    /// `set_frequency` after bring-up. Chip trims count down from it.
-    chain_freq: Option<Frequency>,
-    /// The generation of the chip trims last applied.
-    trim_generation: u32,
 }
 
 impl Bm13xxDriver {
@@ -129,45 +122,7 @@ impl Bm13xxDriver {
             parser: ResponseParser::new(),
             desync: 0,
             programmed_mask: None,
-            chips: 0,
-            chain_freq: None,
-            trim_generation: 0,
         }
-    }
-
-    /// Set each trimmed chip below `chain_freq`, as the trims in force say.
-    /// With `every_chip`, a chip without a trim is set to the chain clock
-    /// as well, which takes back a trim that was removed.
-    async fn apply_trims(
-        &mut self,
-        io: &mut impl Transport,
-        chain_freq: Frequency,
-        every_chip: bool,
-    ) -> Result<(), ChipError> {
-        let (generation, trims) = ubos_config::chip_trim::current();
-        self.trim_generation = generation;
-        if !every_chip && !trims.any() {
-            return Ok(());
-        }
-        let chip = self.chip;
-        let min_khz = chip.descriptor().chip.frequency_range.min().khz();
-        let mut bus = TransportBus {
-            io,
-            desync: &mut self.desync,
-        };
-        let chips = usize::from(self.chips).min(ubos_config::MAX_TRIM_CHIPS);
-        for index in 0..chips {
-            let khz = trims.chip_khz(index, chain_freq.khz(), min_khz);
-            if khz == chain_freq.khz() && !every_chip {
-                continue;
-            }
-            // `index` is below MAX_TRIM_CHIPS, so it fits a chip address.
-            #[allow(clippy::cast_possible_truncation)]
-            let address = index as u8;
-            chip.set_chip_hash_freq(&mut bus, address, Frequency::from_khz(khz))
-                .await?;
-        }
-        Ok(())
     }
 }
 
@@ -325,8 +280,6 @@ impl ChainDriver for Bm13xxDriver {
         );
         let chip = self.chip;
         let safe_boot = chip.descriptor().chip.frequency_range.min();
-        self.chips = board.num_chips;
-        self.chain_freq = None;
         {
             let mut bus = TransportBus {
                 io,
@@ -374,22 +327,10 @@ impl ChainDriver for Bm13xxDriver {
             io,
             desync: &mut self.desync,
         };
-        chip.set_hash_freq(&mut bus, freq).await?;
-        // The broadcast set every chip to the chain clock; a trimmed chip
-        // runs there for the few frames until its own write lands.
-        self.chain_freq = Some(freq);
-        self.apply_trims(io, freq, false).await
+        chip.set_hash_freq(&mut bus, freq).await
     }
 
     async fn send_work(&mut self, io: &mut impl Transport, job: &WorkJob) -> Result<(), ChipError> {
-        // Trims changed since they were last applied: set every chip
-        // again, so a chip whose trim went back to zero returns to the
-        // chain clock.
-        if let Some(chain_freq) = self.chain_freq
-            && ubos_config::chip_trim::current().0 != self.trim_generation
-        {
-            self.apply_trims(io, chain_freq, true).await?;
-        }
         // Map the neutral work_id onto the chip's strided work-id byte.
         // The consumer keeps work_id within work_slots, so the product
         // stays inside the chip's usable work-id range. A violation is

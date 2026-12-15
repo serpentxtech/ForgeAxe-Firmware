@@ -85,7 +85,6 @@ mod tests_schema;
 
 pub mod api;
 pub mod board;
-pub mod chip_trim;
 pub mod cooling;
 pub mod error_guard;
 pub mod fee;
@@ -104,7 +103,6 @@ use ubos_core::units::{Efficiency, Frequency, Power, Voltage};
 
 pub use api::ApiConfig;
 pub use board::HashboardDefaults;
-pub use chip_trim::{CHIP_TRIM_KEY, ChipTrims, MAX_TRIM_CHIPS, MAX_TRIM_MHZ};
 pub use cooling::{
     BOUNDS as COOLING_BOUNDS, CoolingBounds, CoolingConfig, CoolingInfo, FanMode,
     INFO as COOLING_INFO, PidConfig, PidTarget, Statistic,
@@ -329,12 +327,6 @@ impl Handle {
     #[must_use]
     pub fn error_guard(&self) -> ErrorGuard {
         error_guard::current()
-    }
-
-    /// The chip trims in force.
-    #[must_use]
-    pub fn chip_trims(&self) -> ChipTrims {
-        chip_trim::current().1
     }
 
     /// A subscription that sees each lighting change.
@@ -839,7 +831,6 @@ pub async fn run<S: Storage>(
     let committed = load_initial(&mut storage, defaults, info, seed).await;
     runner.publish(committed.clone());
     runner.publish_lighting(lighting::load(&mut storage).await);
-    chip_trim::publish(chip_trim::load(&mut storage).await);
     error_guard::publish(error_guard::load(&mut storage).await);
     info!("config: started");
 
@@ -1193,6 +1184,18 @@ async fn apply_update<S: Storage>(runner: &Runner, new: &Config, storage: &mut S
     }
 }
 
+/// Persist and publish a tuning change without the generation bump: the
+/// miner reads the target from the published config at its next step, and
+/// the pools have no reason to reconnect.
+async fn set_tuning<S: Storage>(runner: &Runner, config: &Config, storage: &mut S) {
+    persist(config, storage).await;
+    runner.publish(config.clone());
+    if let Tuning::Fixed(target) = &config.miner.tuning {
+        crate::events::tuning_changed_fixed(target.frequency, target.voltage);
+    }
+    info!("config: applied a tuning change");
+}
+
 /// Persist and publish a network change without the generation bump: the
 /// stratum client reconnects on its own when the socket drops.
 async fn set_network<S: Storage>(runner: &Runner, config: &Config, storage: &mut S) {
@@ -1216,11 +1219,6 @@ async fn factory_reset<S: Storage>(
         warn!("config: lighting store failed during the factory reset");
     }
     runner.publish_lighting(lighting);
-    let trims = ChipTrims::default();
-    if !chip_trim::store(&trims, storage).await {
-        warn!("config: chip trim store failed during the factory reset");
-    }
-    chip_trim::publish(trims);
     let guard = ErrorGuard::default();
     if !error_guard::store(&guard, storage).await {
         warn!("config: error guard store failed during the factory reset");

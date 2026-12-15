@@ -93,7 +93,7 @@ function errorClass(rate: ErrorRate | null | undefined): string {
 }
 
 function errorTitle(rate: ErrorRate | null | undefined): string {
-  if (!rate) return 'Needs about two minutes of mining before it reads.';
+  if (!rate) return 'Reads about 30 s after mining starts, and starts again whenever the miner stops or a chain has no pool work.';
   const noise = 100 / Math.sqrt(Math.max(rate.validShares, 1));
   return (
     `±${noise.toFixed(2)} % noise over ${Math.round(rate.windowSeconds / 60)} min: ` +

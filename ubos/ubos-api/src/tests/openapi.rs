@@ -324,30 +324,6 @@ fn operations() -> Vec<Operation> {
         },
         Operation {
             method: "GET",
-            path: "/api/chip-trims",
-            summary: "Per-chip clock trims",
-            auth: Auth::Any,
-            params: &[],
-            request: None,
-            responses: std::vec![ok(
-                "The trims in force, all zero before any is saved",
-                schema::<ubos_config::ChipTrims>
-            )],
-        },
-        Operation {
-            method: "POST",
-            path: "/api/chip-trims",
-            summary: "Replace the per-chip clock trims",
-            auth: Auth::Csrf,
-            params: &[],
-            request: Some(json_body(schema::<ubos_config::ChipTrims>)),
-            responses: std::vec![
-                ok("Applied to the running chips and persisted", schema::<Ack>),
-                error(400, "Invalid JSON or a trim above 200 MHz"),
-            ],
-        },
-        Operation {
-            method: "GET",
             path: "/api/error-guard",
             summary: "Error guard settings",
             auth: Auth::Any,

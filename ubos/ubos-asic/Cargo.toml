@@ -26,6 +26,3 @@ ubos-temperature = { workspace = true }
 
 [dev-dependencies]
 mining-protocol  = { workspace = true }
-# The driver reads the chip trims from a critical-section mutex in
-# ubos-config, so the host test binary needs a linkable implementation.
-critical-section = { workspace = true, features = ["std"] }

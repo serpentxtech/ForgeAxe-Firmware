@@ -7,11 +7,13 @@ It is distributed under the same licence, the GNU General Public License
 version 3 or later; see `COPYING`. Every Braiins copyright notice is kept.
 Files added here carry a SerpentX copyright notice under the same licence.
 
-The changes were made in December 2026. All four keep the main configuration
+The changes were made in December 2026. All three keep the main configuration
 record in the upstream schema. Their settings sit under storage keys of their
-own (0x40, 0x41 and 0x42), so stock firmware can be flashed back over the web
+own (0x40 and 0x42), so stock firmware can be flashed back over the web
 UI or USB without losing pools, tuning or network settings. Stock firmware
-ignores those three keys.
+ignores those keys, and so does its factory reset: a stock factory reset
+leaves them stored, and they come back if this build is flashed again.
+This build's own factory reset clears them.
 
 ## What changed
 
@@ -27,28 +29,31 @@ ignores those three keys.
    rolling ten-minute window. The dashboard shows the result next to the
    expected hashrate. The hashrate counts valid shares only, so it tracks the
    clock even while a chip returns garbage. The error rate shows that loss.
+   The window holds only time every chain had pool work.
    - Code: `ubos/ubos-api/src/error_rate.rs`, `/api/info`, `/api/system/info`.
-3. **Per-chip clock trims.** A Chip trims tab runs any chip a set number of MHz
-   below the chain clock. Use it for a chip that runs hotter or makes more
-   errors than its neighbours. A change applies to the running chips at once,
-   and the error rate counts each chip at its own clock.
-   - Code: `ubos/ubos-config/src/chip_trim.rs`,
-     `ubos/ubos-asic/src/bm13xx/driver.rs`, `/api/chip-trims`.
-4. **Error guard (off by default).** When the error rate stays over a limit for
-   a full ten-minute window, the guard lowers the saved frequency of a fixed
-   tuning by one step, never below a floor, and records the step in the event
-   log. It never raises the frequency, and never changes the voltage or a
-   power tuning.
+3. **Error guard (off by default).** When the error rate stays over a limit for
+   two full ten-minute windows in a row, the guard lowers the saved frequency
+   of a fixed tuning by one step, never below a floor, and records the step in
+   the event log. Time without pool work is left out of the windows, so a pool
+   outage never counts as error. The step does not reconnect the pools. It
+   never raises the frequency, and never changes the voltage or a power
+   tuning.
    - Code: `ubos/ubos-config/src/error_guard.rs`, `ubos/ubos-api/src/error_rate.rs`,
      `/api/error-guard`.
 
-Modified upstream files: `Cargo.lock`, `firmware/forge-axe/Cargo.toml`,
+Per-chip clock trims were tried and removed before release. The four chips
+of this board are four voltage domains in series on one rail, so they share
+one current. A chip clocked below the others draws less current at the same
+voltage, so the voltage across its domain rises until the currents match,
+while the other three domains lose voltage. A trimmed chip would run hotter,
+not cooler, and its neighbours would make more errors.
+
+Modified upstream files: `README.md`, `Cargo.lock`, `firmware/forge-axe/Cargo.toml`,
 `firmware/forge-axe/src/main.rs`, `firmware/forge-axe/src/rgb.rs`,
 `nix/checks.nix` (adds the `ubos-led` host test row),
 `ubos/ubos-api/openapi.json`, `ubos/ubos-api/src/{lib,rest,system}.rs`,
 `ubos/ubos-api/src/schema/{info,system_info}.rs`,
 `ubos/ubos-api/src/tests/{openapi,rest,system}.rs`,
-`ubos/ubos-asic/Cargo.toml`, `ubos/ubos-asic/src/bm13xx/{chip,driver}.rs`,
 `ubos/ubos-config/src/{lib,message,preview}.rs`, `ubos/ubos-led/src/lib.rs`,
 `ubos/ubos-webui/dev/mock.ts`, `ubos/ubos-webui/src/tests/dashboard.rs`
 (gzip budget 28 KiB to 32 KiB),

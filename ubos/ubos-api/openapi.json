@@ -557,27 +557,6 @@
           }
         ]
       },
-      "ChipTrims": {
-        "description": "How far below the chain clock each chip runs, by its place on the\nchain.",
-        "properties": {
-          "mhz_down": {
-            "description": "MHz below the chain clock, from the first chip on the chain to the\neighth; 0 to 200 each, 0 for a chip at the chain clock. A chip is\nnever set below the lowest clock it supports.",
-            "items": {
-              "format": "uint16",
-              "maximum": 65535,
-              "minimum": 0,
-              "type": "integer"
-            },
-            "maxItems": 8,
-            "minItems": 8,
-            "type": "array"
-          }
-        },
-        "required": [
-          "mhz_down"
-        ],
-        "type": "object"
-      },
       "ConfigUpdate": {
         "description": "Partial-update wire shape for `GET` and `POST /api/config`.\n\nEvery key is optional, so a caller can patch one section at a time\nwithout round-tripping unrelated state. A missing key leaves that\nsection unchanged; the POST handler merges only the keys present into\nthe running config. A GET response carries every section with\n`api.password` blanked, so the stored secret never leaves the device.",
         "properties": {
@@ -2504,109 +2483,6 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/api/chip-trims": {
-      "get": {
-        "parameters": [],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChipTrims"
-                }
-              }
-            },
-            "description": "The trims in force, all zero before any is saved"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GenericResponse"
-                }
-              }
-            },
-            "description": "Not on the allow-list or not authenticated"
-          },
-          "405": {
-            "description": "Method not allowed on this path"
-          }
-        },
-        "summary": "Per-chip clock trims"
-      },
-      "post": {
-        "parameters": [
-          {
-            "description": "Required for a session client; a Basic client is exempt.",
-            "in": "header",
-            "name": "X-CSRF-Token",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChipTrims"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Ack"
-                }
-              }
-            },
-            "description": "Applied to the running chips and persisted"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GenericResponse"
-                }
-              }
-            },
-            "description": "Invalid JSON or a trim above 200 MHz"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GenericResponse"
-                }
-              }
-            },
-            "description": "Not on the allow-list or not authenticated"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GenericResponse"
-                }
-              }
-            },
-            "description": "CSRF token invalid or missing"
-          },
-          "405": {
-            "description": "Method not allowed on this path"
-          },
-          "413": {
-            "description": "Body exceeds the request buffer"
-          }
-        },
-        "summary": "Replace the per-chip clock trims"
-      }
-    },
     "/api/config": {
       "get": {
         "parameters": [],

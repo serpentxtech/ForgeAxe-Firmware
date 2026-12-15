@@ -643,11 +643,7 @@ async fn boot(spawner: Spawner) {
     // The error rate compares valid shares with the work the chips of
     // `CHIP` should do at their clock.
     let chip = config::CHIP.chip_descriptor();
-    ubos_api::publish_chip_layout(
-        config::MINING_INFO.asic_count,
-        chip.core_count,
-        chip.frequency_range.min().khz(),
-    );
+    ubos_api::publish_chip_layout(config::MINING_INFO.asic_count, chip.core_count);
     spawner.spawn(unwrap!(error_rate_task(
         handles.mining,
         handles.config,

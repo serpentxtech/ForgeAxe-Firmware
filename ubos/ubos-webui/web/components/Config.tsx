@@ -8,7 +8,6 @@ import ConfigMining from './ConfigMining';
 import ConfigThermal from './ConfigThermal';
 import ConfigSystem from './ConfigSystem';
 import ConfigNetwork from './ConfigNetwork';
-import ConfigChips from './ConfigChips';
 import ConfigGuard from './ConfigGuard';
 import ConfigLighting from './ConfigLighting';
 
@@ -56,11 +55,6 @@ const TABS: Tab[] = [
     key: 'lighting',
     label: 'Lighting',
     render: () => <ConfigLighting />,
-  },
-  {
-    key: 'chips',
-    label: 'Chip trims',
-    render: () => <ConfigChips />,
   },
   {
     key: 'guard',

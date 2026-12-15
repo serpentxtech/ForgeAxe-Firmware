@@ -23,9 +23,11 @@
 //! they ran, `frequency * cores * chips` integrated over time, so a ramp
 //! or a retune inside the window is counted at the clock of each moment.
 //!
+//! The window only holds time the chips had pool work: a stopped miner,
+//! or a chain with no pool, clears it, so an outage never reads as error.
+//!
 //! A board publishes its chain layout with [`publish_chip_layout`] and
-//! spawns [`error_rate_task!`]. A chip trimmed below its chain clock is
-//! counted at its own clock, so a trim does not read as lost work.
+//! spawns [`error_rate_task!`].
 
 use core::cell::RefCell;
 
@@ -47,49 +49,51 @@ pub const WINDOW_SAMPLES: usize = 41;
 /// near five percent of the rate.
 pub const MIN_SHARES: u64 = 400;
 
+/// A window this long or longer is full enough for the error guard to
+/// judge.
+pub const GUARD_WINDOW_SECONDS: u64 = 570;
+
+/// Consecutive full windows over the limit before the guard steps.
+pub const GUARD_STRIKES: u8 = 2;
+
 /// Chips on one chain. Zero until the board publishes its layout.
 static CHIPS_PER_CHAIN: AtomicU32 = AtomicU32::new(0);
 
 /// Hashing cores in one chip.
 static CORES_PER_CHIP: AtomicU32 = AtomicU32::new(0);
 
-/// The lowest clock a chip runs at, the floor of a trim.
-static MIN_CHIP_KHZ: AtomicU32 = AtomicU32::new(0);
-
-/// Publish the layout of a chain: its chips, the cores of one chip, each
-/// doing one hash per clock, and the lowest clock a chip supports. Call
-/// once at boot.
-pub fn publish_chip_layout(chips_per_chain: u8, cores_per_chip: u32, min_chip_khz: u32) {
+/// Publish the layout of a chain: its chips and the cores of one chip,
+/// each doing one hash per clock. Call once at boot.
+pub fn publish_chip_layout(chips_per_chain: u8, cores_per_chip: u32) {
     CHIPS_PER_CHAIN.store(u32::from(chips_per_chain), Ordering::Relaxed);
     CORES_PER_CHIP.store(cores_per_chip, Ordering::Relaxed);
-    MIN_CHIP_KHZ.store(min_chip_khz, Ordering::Relaxed);
 }
 
 /// The hashes per second the chains should do, each at the clock in
-/// `chain_khz` less the trim of each chip. Zero before the board
-/// publishes its layout.
+/// `chain_khz`. Zero before the board publishes its layout.
 #[must_use]
 pub fn expected_hashrate(chain_khz: impl Iterator<Item = u32>) -> Hashrate {
-    let chips = CHIPS_PER_CHAIN.load(Ordering::Relaxed) as usize;
-    let cores = u64::from(CORES_PER_CHIP.load(Ordering::Relaxed));
-    let min_khz = MIN_CHIP_KHZ.load(Ordering::Relaxed);
-    let trims = ubos_config::chip_trim::current().1;
+    let per_clock = u64::from(CHIPS_PER_CHAIN.load(Ordering::Relaxed))
+        * u64::from(CORES_PER_CHIP.load(Ordering::Relaxed));
     let hps = chain_khz.fold(0u64, |total, khz| {
-        let chain_khz: u64 = (0..chips)
-            .map(|chip| u64::from(trims.chip_khz(chip, khz, min_khz)))
-            .sum();
-        total.saturating_add(chain_khz.saturating_mul(1000).saturating_mul(cores))
+        total.saturating_add(
+            u64::from(khz)
+                .saturating_mul(1000)
+                .saturating_mul(per_clock),
+        )
     });
     Hashrate::from_hps(hps)
 }
 
-/// One sample: the valid shares counted since boot and the hashes the
-/// chips should have done since the window started.
+/// One sample: the valid shares counted since boot, the hashes the chips
+/// should have done since the window started, and the rate they should
+/// have hashed at when it was taken.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Sample {
     at_ms: u64,
     shares: u64,
     expected_hashes: u128,
+    expected_hps: u64,
 }
 
 /// The ring of samples. Pure, so the tests drive it with made-up
@@ -121,14 +125,18 @@ impl Window {
     }
 
     /// Add a sample at `now_ms` with `shares` valid shares counted since
-    /// boot, when the chains ran at `expected_hps` since the last sample.
-    /// A share count that went backwards, as after a counter reset,
-    /// starts the window again.
+    /// boot, when the chains should hash at `expected_hps`. The work
+    /// between two samples is the mean of their rates over the time
+    /// between them, so a ramp counts the clock it passed through. A share
+    /// count that went backwards, as after a counter reset, starts the
+    /// window again.
     pub fn record(&mut self, now_ms: u64, shares: u64, expected_hps: u64) {
         let expected_hashes = match self.samples.back() {
             Some(last) if shares >= last.shares && now_ms > last.at_ms => {
                 let elapsed_ms = u128::from(now_ms - last.at_ms);
-                last.expected_hashes + u128::from(expected_hps) * elapsed_ms / 1000
+                let mean_hps =
+                    u128::midpoint(u128::from(last.expected_hps), u128::from(expected_hps));
+                last.expected_hashes + mean_hps * elapsed_ms / 1000
             }
             Some(_) => {
                 self.samples.clear();
@@ -144,6 +152,7 @@ impl Window {
             at_ms: now_ms,
             shares,
             expected_hashes,
+            expected_hps,
         });
     }
 
@@ -199,23 +208,99 @@ pub fn error_rate() -> Option<ErrorRate> {
     WINDOW.lock(|window| window.borrow().rate())
 }
 
-/// A window this long or longer is full enough for the error guard to
-/// act on: the guard never acts on a partial window after a start or a
-/// step of its own.
-pub const GUARD_WINDOW_SECONDS: u64 = 570;
+/// What the guard remembers between windows: how many full windows in a
+/// row read over the limit, and when it last judged one, so it judges
+/// windows that do not overlap.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GuardState {
+    strikes: u8,
+    judged_at_ms: Option<u64>,
+}
 
-/// Sample the chains for ever. Runs only while the miner hashes; any
-/// other state clears the window. With the error guard on, a full window
-/// over its limit steps a fixed tuning down; see `ubos_config::error_guard`.
+impl GuardState {
+    /// Forget the strikes, for a window that was cleared.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Judge `rate` at `now_ms`. Returns `true` when this is the
+    /// [`GUARD_STRIKES`]th full, non-overlapping window in a row over the
+    /// limit, and starts counting again.
+    pub fn judge(
+        &mut self,
+        guard: &ubos_config::ErrorGuard,
+        rate: &ErrorRate,
+        now_ms: u64,
+    ) -> bool {
+        if !guard.enabled || rate.window_seconds < GUARD_WINDOW_SECONDS {
+            return false;
+        }
+        let window_ms = rate.window_seconds * 1000;
+        if self
+            .judged_at_ms
+            .is_some_and(|at| now_ms.saturating_sub(at) < window_ms)
+        {
+            return false;
+        }
+        self.judged_at_ms = Some(now_ms);
+        if !guard.over_limit(rate.error_millipercent) {
+            self.strikes = 0;
+            return false;
+        }
+        self.strikes = self.strikes.saturating_add(1);
+        if self.strikes < GUARD_STRIKES {
+            return false;
+        }
+        self.strikes = 0;
+        true
+    }
+}
+
+/// The frequency a step takes a fixed tuning saved at `saved_khz` to, when
+/// the chips run at `running_khz`: one step below the lower of the two, so
+/// a tuner that holds the chips under the saved target is stepped from
+/// where they are. `None` past the guard's floor or the board's minimum.
+#[must_use]
+pub fn guard_target(
+    guard: &ubos_config::ErrorGuard,
+    saved_khz: u32,
+    running_khz: u32,
+    bounds_min_khz: u32,
+) -> Option<u32> {
+    guard
+        .step_down_khz(saved_khz.min(running_khz))
+        .filter(|&next| next >= bounds_min_khz)
+}
+
+/// Sample the chains for ever. The window holds only time every present
+/// chain had pool work and the miner was running; anything else clears
+/// it. With the error guard on, two full windows in a row over its limit
+/// step a fixed tuning down; see `ubos_config::error_guard`.
 pub async fn run_error_rate(
     mining: ubos_mining::Handle,
     config: ubos_config::Handle,
     bounds: &'static ubos_config::MiningBounds,
 ) -> ! {
     let mut ticker = Ticker::every(SAMPLE_INTERVAL);
+    let mut state = GuardState::default();
     loop {
-        let running = mining.state() == Some(ubos_mining::MiningState::Running);
         let chains = mining.chains();
+        let present_count = chains
+            .iter()
+            .filter(|chain| chain.presence.is_present())
+            .count();
+        let fed_count = chains
+            .iter()
+            .filter(|chain| chain.presence.is_present() && chain.active_pool.is_some())
+            .count();
+        let fed = present_count > 0 && fed_count == present_count;
+        let hashing = fed && mining.state() == Some(ubos_mining::MiningState::Running);
+        let running_khz = chains
+            .iter()
+            .filter(|chain| chain.presence.is_present())
+            .map(|chain| chain.frequency.khz())
+            .min()
+            .unwrap_or(0);
         let expected = expected_hashrate(
             chains
                 .iter()
@@ -226,7 +311,7 @@ pub async fn run_error_rate(
         let now_ms = Instant::now().as_millis();
         let rate = WINDOW.lock(|window| {
             let mut window = window.borrow_mut();
-            if running {
+            if hashing {
                 window.record(now_ms, shares, expected.hps());
                 window.rate()
             } else {
@@ -235,62 +320,54 @@ pub async fn run_error_rate(
             }
         });
         if let Some(rate) = rate {
-            guard(config, bounds, rate).await;
+            if state.judge(&config.error_guard(), &rate, now_ms)
+                && step_down(config, bounds, &rate, running_khz).await
+            {
+                WINDOW.lock(|window| window.borrow_mut().clear());
+                state.reset();
+            }
+        } else if !hashing {
+            state.reset();
         }
         ticker.next().await;
     }
 }
 
-/// The frequency the guard would step a fixed tuning at `khz` down to, or
-/// `None` when the guard is off, the window is not full, the rate is
-/// within the limit, or a step would pass the guard's floor or the
-/// lowest frequency the board accepts.
-#[must_use]
-pub fn guard_step(
-    guard: &ubos_config::ErrorGuard,
-    rate: &ErrorRate,
-    khz: u32,
-    bounds_min_khz: u32,
-) -> Option<u32> {
-    if rate.window_seconds < GUARD_WINDOW_SECONDS || !guard.over_limit(rate.error_millipercent) {
-        return None;
-    }
-    guard
-        .step_down_khz(khz)
-        .filter(|&next| next >= bounds_min_khz)
-}
-
-/// Step a fixed tuning down when the guard says so, record it, and start
-/// the window again so the next decision reads the new clock only.
-async fn guard(
+/// Ask the config task to lower a fixed tuning one step, and record it.
+/// Returns `false` when there is nothing to lower.
+async fn step_down(
     config: ubos_config::Handle,
     bounds: &'static ubos_config::MiningBounds,
-    rate: ErrorRate,
-) {
+    rate: &ErrorRate,
+    running_khz: u32,
+) -> bool {
     let settings = config.error_guard();
-    if !settings.enabled {
-        return;
-    }
-    let mut current = config.current().await;
-    let ubos_config::Tuning::Fixed(target) = current.miner.tuning else {
-        return;
+    let ubos_config::Tuning::Fixed(target) = config.current().await.miner.tuning else {
+        return false;
     };
-    let from_khz = target.frequency.khz();
-    let Some(to_khz) = guard_step(&settings, &rate, from_khz, bounds.frequency.start().khz())
-    else {
-        return;
+    let saved_khz = target.frequency.khz();
+    let Some(to_khz) = guard_target(
+        &settings,
+        saved_khz,
+        running_khz,
+        bounds.frequency.start().khz(),
+    ) else {
+        return false;
     };
-    current.miner.tuning = ubos_config::Tuning::Fixed(ubos_config::FrequencyVoltageTarget {
-        frequency: Frequency::from_khz(to_khz),
-        ..target
-    });
-    config.send(ubos_config::Message::Update(current)).await;
-    WINDOW.lock(|window| window.borrow_mut().clear());
+    // Applied against the committed config only if it still holds
+    // `from`, so a change the operator made meanwhile wins.
+    config
+        .send(ubos_config::Message::LowerFixedFrequency {
+            from: target.frequency,
+            to: Frequency::from_khz(to_khz),
+        })
+        .await;
     crate::events::error_guard_lowered(
         u32::try_from(rate.error_millipercent / 100).unwrap_or(0),
-        from_khz / 1000,
+        saved_khz / 1000,
         to_khz / 1000,
     );
+    true
 }
 
 /// Task shell around [`run_error_rate`].
@@ -325,10 +402,8 @@ mod tests {
     #[test]
     fn perfect_chips_read_zero() {
         let mut window = Window::new();
-        for second in 0..=600u64 {
-            if second % 15 == 0 {
-                window.record(second * 1000, second, HPS);
-            }
+        for second in (0..=600u64).step_by(15) {
+            window.record(second * 1000, second, HPS);
         }
         let rate = window.rate().expect("the window holds enough shares");
         assert_eq!(rate.error_millipercent, 0);
@@ -344,13 +419,8 @@ mod tests {
             // 98 valid shares per 100 seconds of work.
             window.record(seconds * 1000, seconds * 98 / 100, HPS);
         }
-        assert_eq!(
-            window
-                .rate()
-                .expect("the window holds enough shares")
-                .error_millipercent,
-            2000
-        );
+        let rate = window.rate().expect("the window holds enough shares");
+        assert_eq!(rate.error_millipercent, 2000);
     }
 
     #[test]
@@ -362,32 +432,22 @@ mod tests {
             window.record(step * 15_000, shares, HPS);
             shares += if step < 40 { 15 * 9 / 10 } else { 15 };
         }
-        assert_eq!(
-            window
-                .rate()
-                .expect("the window holds enough shares")
-                .error_millipercent,
-            0
-        );
+        let rate = window.rate().expect("the window holds enough shares");
+        assert_eq!(rate.error_millipercent, 0);
     }
 
     #[test]
-    fn a_retune_counts_each_clock_for_its_time() {
+    fn a_ramp_counts_the_clock_it_passed_through() {
         let mut window = Window::new();
+        // The clock rises at an even rate; between two samples the chips
+        // do the mean of the two rates.
         let mut shares = 0;
-        // Half the window at 1x, half at 2x, all shares valid.
         for step in 0..=40u64 {
-            let hps = if step <= 20 { HPS } else { 2 * HPS };
-            window.record(step * 15_000, shares, hps);
-            shares += if step < 20 { 15 } else { 30 };
+            window.record(step * 15_000, shares, (40 + 2 * step) * HPS);
+            shares += 15 * (41 + 2 * step);
         }
-        assert_eq!(
-            window
-                .rate()
-                .expect("the window holds enough shares")
-                .error_millipercent,
-            0
-        );
+        let rate = window.rate().expect("the window holds enough shares");
+        assert_eq!(rate.error_millipercent, 0);
     }
 
     #[test]
@@ -416,54 +476,57 @@ mod tests {
     }
 
     #[test]
-    fn the_guard_steps_down_over_its_limit_only() {
+    fn the_guard_needs_two_windows_in_a_row() {
         let guard = guard_on();
-        assert_eq!(
-            guard_step(&guard, &full_window(6_000), 750_000, 400_000),
-            Some(725_000)
-        );
-        assert_eq!(
-            guard_step(&guard, &full_window(4_000), 750_000, 400_000),
-            None
-        );
+        let mut state = GuardState::default();
+        assert!(!state.judge(&guard, &full_window(6_000), 600_000));
+        // The same window seen 15 s later is not judged again.
+        assert!(!state.judge(&guard, &full_window(6_000), 615_000));
+        assert!(state.judge(&guard, &full_window(6_000), 1_200_000));
+        // A clean window between two bad ones starts the count again.
+        assert!(!state.judge(&guard, &full_window(6_000), 1_800_000));
+        assert!(!state.judge(&guard, &full_window(1_000), 2_400_000));
+        assert!(!state.judge(&guard, &full_window(6_000), 3_000_000));
     }
 
     #[test]
-    fn the_guard_waits_for_a_full_window() {
+    fn the_guard_waits_for_a_full_window_and_ignores_when_off() {
         let partial = ErrorRate {
             window_seconds: GUARD_WINDOW_SECONDS - 15,
             ..full_window(20_000)
         };
-        assert_eq!(guard_step(&guard_on(), &partial, 750_000, 400_000), None);
+        let mut state = GuardState::default();
+        for minute in 0..60 {
+            assert!(!state.judge(&guard_on(), &partial, minute * 60_000));
+            assert!(!state.judge(
+                &ubos_config::ErrorGuard::default(),
+                &full_window(50_000),
+                minute * 60_000
+            ));
+        }
     }
 
     #[test]
-    fn the_guard_stops_at_its_floor_and_the_board_minimum() {
+    fn the_guard_steps_from_the_lower_clock_and_stops_at_the_floors() {
         let guard = guard_on();
+        assert_eq!(
+            guard_target(&guard, 750_000, 750_000, 400_000),
+            Some(725_000)
+        );
+        // A tuner holding the chips under the saved target.
+        assert_eq!(
+            guard_target(&guard, 750_000, 700_000, 400_000),
+            Some(675_000)
+        );
         // The default floor is 500 MHz.
-        assert_eq!(
-            guard_step(&guard, &full_window(9_000), 510_000, 400_000),
-            None
-        );
+        assert_eq!(guard_target(&guard, 510_000, 510_000, 400_000), None);
         // A board minimum above the floor wins.
-        assert_eq!(
-            guard_step(&guard, &full_window(9_000), 600_000, 590_000),
-            None
-        );
-    }
-
-    #[test]
-    fn the_guard_off_never_steps() {
-        let off = ubos_config::ErrorGuard::default();
-        assert_eq!(
-            guard_step(&off, &full_window(50_000), 750_000, 400_000),
-            None
-        );
+        assert_eq!(guard_target(&guard, 600_000, 600_000, 590_000), None);
     }
 
     #[test]
     fn expected_hashrate_sums_chips() {
-        publish_chip_layout(4, 2040, 250_000);
+        publish_chip_layout(4, 2040);
         let rate = expected_hashrate([600_000u32].into_iter());
         assert_eq!(rate.hps(), 600_000_000 * 4 * 2040);
     }

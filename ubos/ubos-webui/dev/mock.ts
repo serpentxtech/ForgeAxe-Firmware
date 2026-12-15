@@ -260,7 +260,6 @@ export function mockApi(): Middleware {
         share_flash: false, cool_c: 60, hot_c: 95,
       });
       case '/api/error-guard': return send(res, { enabled: false, limit_tenths: 50, step_mhz: 25, floor_mhz: 500 });
-      case '/api/chip-trims': return send(res, { mhz_down: [0, 0, 25, 0, 0, 0, 0, 0] });
       default:
         res.statusCode = 404;
         res.setHeader('Content-Type', 'application/json');
