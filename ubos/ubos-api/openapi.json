@@ -235,6 +235,13 @@
             "description": "`true` while at least one pause reason is active.",
             "type": "boolean"
           },
+          "pool_stats": {
+            "description": "The share counters of each pool slot since boot, by slot.",
+            "items": {
+              "$ref": "#/components/schemas/ApiPoolStats"
+            },
+            "type": "array"
+          },
           "pools": {
             "description": "Bitmask of live pool slots: bit N is set when pool N is alive.",
             "format": "uint8",
@@ -316,6 +323,7 @@
           "psu_voltage_measured_mv",
           "psu_fault",
           "psu_temp_c",
+          "pool_stats",
           "pools",
           "net_confirm_seconds",
           "running",
@@ -558,6 +566,42 @@
             "type": "string"
           }
         ]
+      },
+      "ApiPoolStats": {
+        "description": "One pool slot's share counters since boot, in the `/api/info`\n`pool_stats` array.",
+        "properties": {
+          "accepted": {
+            "description": "Submits the pool accepted.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "difficulty": {
+            "description": "The difficulty the pool last set, 0 before it sets one.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reconnects": {
+            "description": "Times the connection to the pool was opened again.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rejected": {
+            "description": "Submits the pool rejected.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accepted",
+          "rejected",
+          "difficulty",
+          "reconnects"
+        ],
+        "type": "object"
       },
       "ApiSeverity": {
         "description": "Severity of an event as the `sev` string.",

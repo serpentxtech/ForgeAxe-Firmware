@@ -83,6 +83,9 @@ pub struct ApiInfo {
     /// The supply's own temperature in whole degrees Celsius, or `null`
     /// on a board without that sensor.
     pub psu_temp_c: Option<i32>,
+    /// The share counters of each pool slot since boot, by slot.
+    #[cfg_attr(feature = "schema", schemars(with = "&[ApiPoolStats]"))]
+    pub pool_stats: Vec<ApiPoolStats, POOL_SLOTS>,
     /// Bitmask of live pool slots: bit N is set when pool N is alive.
     pub pools: u8,
     /// Seconds left in the network confirm window, or zero when no change
@@ -134,12 +137,38 @@ pub struct ApiInfo {
 const _: () = assert!(MAX_CHAINS <= u8::MAX as usize);
 const _: () = assert!(POOL_SLOTS <= u8::MAX as usize);
 
-/// A chain or pool slot index as the byte the wire carries.
 /// The most chips of one chain whose dies `/api/info` lists.
 pub const MAX_INFO_CHIPS: usize = 8;
 
+/// A chain or pool slot index as the byte the wire carries.
 fn index_u8(index: usize) -> u8 {
     u8::try_from(index).unwrap_or(u8::MAX)
+}
+
+/// One pool slot's share counters since boot, in the `/api/info`
+/// `pool_stats` array.
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ApiPoolStats {
+    /// Submits the pool accepted.
+    pub accepted: u64,
+    /// Submits the pool rejected.
+    pub rejected: u64,
+    /// The difficulty the pool last set, 0 before it sets one.
+    pub difficulty: u64,
+    /// Times the connection to the pool was opened again.
+    pub reconnects: u32,
+}
+
+impl From<stratum_client::metrics::PoolMetricsSnapshot> for ApiPoolStats {
+    fn from(snapshot: stratum_client::metrics::PoolMetricsSnapshot) -> Self {
+        Self {
+            accepted: snapshot.shares_accepted,
+            rejected: snapshot.shares_rejected,
+            difficulty: snapshot.difficulty.get(),
+            reconnects: snapshot.reconnects,
+        }
+    }
 }
 
 /// One chain's entry in the `/api/info` `chains` array.

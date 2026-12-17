@@ -43,6 +43,14 @@ export interface ErrorRate {
 }
 
 /** `GET /api/info` — the body the dashboard polls every two seconds. */
+/** One pool slot's share counters since boot. */
+export interface PoolStats {
+  accepted: number;
+  rejected: number;
+  difficulty: number;
+  reconnects: number;
+}
+
 export interface Info {
   name: string;
   hashrate?: number;
@@ -60,6 +68,8 @@ export interface Info {
   psu_fault?: boolean;
   /** The supply's own temperature in °C, `null` without that sensor. */
   psu_temp_c?: number | null;
+  /** Share counters of each pool slot since boot, by slot. */
+  pool_stats?: PoolStats[];
   /** Bitmask of live pool slots: bit N set means slot N is alive. */
   pools?: number;
   net_confirm_seconds?: number;

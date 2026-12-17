@@ -34,7 +34,9 @@ This build's own factory reset clears them.
    - Code: `ubos/ubos-api/src/error_rate.rs`, `/api/info`, `/api/system/info`.
    The dashboard sidebar was also reworked: hashrate against expected,
    efficiency in J/TH, every chip's temperature, and the PSU temperature,
-   with `/api/info` adding `chip_temps_c` per chain and `psu_temp_c`.
+   with `/api/info` adding `chip_temps_c` per chain, `psu_temp_c` and
+   `pool_stats` (accepted and rejected submits, difficulty and reconnects
+   per pool, shown in the Pools table).
 3. **Error guard (off by default).** When the error rate stays over a limit for
    two full ten-minute windows in a row, the guard lowers the saved frequency
    of a fixed tuning by one step, never below a floor, and records the step in
@@ -59,7 +61,8 @@ Modified upstream files: `README.md`, `Cargo.lock`, `firmware/forge-axe/Cargo.to
 `ubos/ubos-api/src/schema/{info,system_info}.rs`,
 `ubos/ubos-api/src/tests/{openapi,rest,system}.rs`,
 `ubos/ubos-config/src/{lib,message,preview}.rs`, `ubos/ubos-led/src/lib.rs`,
-`ubos/ubos-thermal/src/{chip_table,lib}.rs` (per-chip and PSU readings),
+`ubos/ubos-thermal/src/lib.rs` (per-chip and PSU readings),
+`ubos/stratum-client/src/metrics.rs` (per-pool counters),
 `ubos/ubos-webui/dev/mock.ts`, `ubos/ubos-webui/src/tests/dashboard.rs`
 (gzip budget 28 KiB to 32 KiB),
 `ubos/ubos-webui/web/components/{Config,Dashboard}.tsx`,

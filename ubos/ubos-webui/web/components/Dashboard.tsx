@@ -5,7 +5,7 @@ import { tempKey, useDash } from '../lib/store';
 import { getConfig } from '../lib/api';
 import { fmtHr, fmtUp, fmtPower, fmtVolts } from '../lib/format';
 import { MC_PER_C, MINING_STATE_CLASS, MINING_STATE_LABEL, PAUSE_LABEL, SOURCE_LABEL, SOURCES } from '../lib/types';
-import type { ChainInfo, CoolingConfig, ErrorRate, Info, Source, Statistic } from '../lib/types';
+import type { ChainInfo, CoolingConfig, ErrorRate, Info, PoolStats, Source, Statistic } from '../lib/types';
 
 // The colour of each kind's temperature line. The temperature card puts
 // a dot of it before the reading the PID follows.
@@ -110,23 +110,46 @@ function fmtHrPair(real: number | null | undefined, expected: number | null | un
   return a.endsWith(unit) ? a.slice(0, -unit.length) + ' / ' + b : a + ' / ' + b;
 }
 
-// Joules per terahash from the wall power and the hashrate.
-function fmtEfficiency(powerMw: number | null | undefined, hashrate: number | null | undefined): string {
-  if (!powerMw || !hashrate) return '–';
+// Accepted and rejected submits with the reject share, the reject part
+// amber once it passes one percent.
+function fmtShares(stats: PoolStats | undefined) {
+  if (!stats || stats.accepted + stats.rejected === 0) return '—';
+  const percent = (100 * stats.rejected) / (stats.accepted + stats.rejected);
+  return (
+    <>
+      {stats.accepted.toLocaleString()} /{' '}
+      <span class={percent > 1 ? 'rej-bad' : ''}>
+        {stats.rejected.toLocaleString()} ({percent.toFixed(2)} %)
+      </span>
+    </>
+  );
+}
+
+// Joules per terahash from the wall power and the hashrate. Blank until
+// the hashrate reaches a tenth of the expected, so the ramp after boot
+// does not show an absurd figure.
+function fmtEfficiency(powerMw: number | null | undefined, hashrate: number | null | undefined, expected: number | null | undefined): string {
+  if (!powerMw || !hashrate || (expected && hashrate < expected / 10)) return '–';
   return (powerMw / 1000 / (hashrate / 1e12)).toFixed(1) + ' J/TH';
 }
 
 // Every chip's die, coloured against the board's chip halt limit: amber
 // within 20 °C of it, red within 10 °C. The hottest chip is underlined.
 function chipTemps(info: Info | null | undefined, limitC: number | null) {
-  const dies = (info?.chains ?? []).flatMap((chain) => chain.chip_temps_c ?? []);
-  if (!dies.some((die) => die != null)) return '–';
-  const hottest = Math.max(...dies.map((die) => die ?? -Infinity));
-  return dies.map((die, index) => {
+  const chains = info?.chains ?? [];
+  const dies = chains.flatMap((chain) =>
+    (chain.chip_temps_c ?? []).map((die, chip) => ({
+      die,
+      name: chains.length > 1 ? `Chain ${chain.chain} chip ${chip}` : `Chip ${chip}`,
+    })),
+  );
+  if (!dies.some(({ die }) => die != null)) return '–';
+  const hottest = Math.max(...dies.map(({ die }) => die ?? -Infinity));
+  return dies.map(({ die, name }, index) => {
     const cls =
       die == null || limitC === null ? '' : die >= limitC - 10 ? 'temp-red' : die >= limitC - 20 ? 'err-warn' : 'temp-ok';
     return (
-      <span key={index} class={'chip ' + cls + (die === hottest ? ' hottest' : '')} title={`Chip ${index}`}>
+      <span key={index} class={'chip ' + cls + (die === hottest ? ' hottest' : '')} title={name}>
         {die == null ? '–' : die + ' °C'}
       </span>
     );
@@ -312,7 +335,7 @@ export default function Dashboard({ shown }: DashboardProps) {
           <div class="k">Chip temperatures</div>
           <div class="v chips">{chipTemps(info, tempThresh?.chipC ?? null)}</div>
         </div>
-        <StatCard label="Efficiency" value={fmtEfficiency(info?.power_in_mw, info?.hashrate)} />
+        <StatCard label="Efficiency" value={fmtEfficiency(info?.power_in_mw, info?.hashrate, info?.expected_hashrate)} />
         <StatCard
           label="Power in / out"
           value={<><span>{fmtPower(info?.power_in_mw)}</span> / <span>{fmtPower(info?.power_out_mw)}</span></>}
@@ -362,21 +385,28 @@ export default function Dashboard({ shown }: DashboardProps) {
             <span>Chips</span>
             <span>Frequency</span>
             <span>Hashrate</span>
-            <span>Hottest</span>
+            <span>Chip temperatures</span>
             <span>Status</span>
           </div>
           {visibleChains(info).map((chain, _, chains) => {
             const st = chainStatus(chain.state);
             const present = chain.state === 'present';
-            // One chain is the whole machine, so its row shows the machine's reading.
+            const dies = chain.chip_temps_c ?? [];
+            // A board that lists no dies falls back to the hottest; one
+            // chain is the whole machine, so it shows the machine's reading.
             const hottest = chains.length === 1 ? temperature?.chipMax : chain.hottest_chip_c;
+            const temps = dies.some((die) => die != null)
+              ? dies.map((die) => (die == null ? '–' : String(die))).join(' · ') + ' °C'
+              : hottest != null
+                ? hottest + ' °C'
+                : '—';
             return (
               <div class={'hb ' + st.cls} key={chain.chain}>
                 <span>{chain.chain}</span>
                 <span>{present ? chain.chips : '—'}</span>
                 <span>{present ? chain.frequency_khz / 1000 + ' MHz' : '—'}</span>
                 <span>{present ? fmtHr(chain.hashrate) : '—'}</span>
-                <span>{present && hottest != null ? hottest + ' °C' : '—'}</span>
+                <span>{present ? temps : '—'}</span>
                 <StatusDot text={st.text} dot={st.dot} />
               </div>
             );
@@ -391,19 +421,28 @@ export default function Dashboard({ shown }: DashboardProps) {
         </div>
         <div class="ptr">
           <span class="purl">URL</span>
-          <span>Protocol</span>
           <span>User</span>
+          <span>Accepted / Rejected</span>
+          <span>Difficulty</span>
           <span>Status</span>
         </div>
         {[0, 1, 2].map((slot) => {
           const st = poolState(slot);
           const meta = poolCfg[slot];
+          const stats = info?.pool_stats?.[slot];
+          const reconnects = stats?.reconnects ? ` · ${stats.reconnects} reconnect${stats.reconnects === 1 ? '' : 's'}` : '';
           return (
             <div class={'pool ' + st.cls} key={slot}>
-              <span class="purl">{meta ? `${meta.host}:${meta.port}` : meta === null ? 'not configured' : ''}</span>
-              <span>{meta ? (meta.sv2 ? 'SV2' : 'SV1') : '—'}</span>
+              <span class="purl" title={meta ? (meta.sv2 ? 'Stratum V2' : 'Stratum V1') : undefined}>
+                {meta ? `${meta.host}:${meta.port} · ${meta.sv2 ? 'SV2' : 'SV1'}` : meta === null ? 'not configured' : ''}
+              </span>
               <span>{meta?.user || '—'}</span>
-              <StatusDot text={st.text} />
+              <span>{fmtShares(stats)}</span>
+              <span>{stats?.difficulty ? stats.difficulty.toLocaleString() : '—'}</span>
+              <span class="ps" title={reconnects ? 'Connections opened again since boot' : undefined}>
+                <span class="pd" />
+                {st.text + reconnects}
+              </span>
             </div>
           );
         })}

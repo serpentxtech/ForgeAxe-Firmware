@@ -258,7 +258,10 @@ main > * {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  height: 416px;
+  /* Stretch to the sidebar beside it, so no empty band opens below the
+     charts when the sidebar runs taller. */
+  min-height: 416px;
+  align-self: stretch;
 }
 
 /* ---------- Charts ----------
@@ -470,9 +473,14 @@ main > * {
 
 /* The span and the track count above are one statement written in two
    places, and nothing checks that they agree: a seventh hashboards
-   column pulls the two cards' edges apart again. */
+   column pulls the two cards' edges apart again. The URL takes the
+   chain and chip tracks; the share counts sit under the frequency. */
 .purl {
-  grid-column: span 3;
+  grid-column: span 2;
+}
+
+.pool .rej-bad {
+  color: var(--orange);
 }
 
 .ptr,
@@ -1922,7 +1930,8 @@ input[type="file"]::file-selector-button:hover {
 /* Chip temperature card: every die on one row, the hottest underlined. */
 .v.chips {
   display: flex;
-  gap: 24px;
+  flex-wrap: wrap;
+  column-gap: 24px;
 }
 
 .v .chip.hottest {

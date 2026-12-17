@@ -186,6 +186,56 @@ static WATCHES: Watches = Watches::new();
 /// [`Handle::chip_dies`].
 pub const MAX_DIE_AGE_SECS: u64 = 30;
 
+/// Chips per chain whose last reading [`Handle::chip_dies`] keeps.
+pub const MAX_TRACKED_DIES: usize = 8;
+
+/// One chip's last reading and when it landed, in ticks; `u64::MAX`
+/// until one does.
+struct Die {
+    mc: portable_atomic::AtomicI32,
+    at: portable_atomic::AtomicU64,
+}
+
+static DIES: [[Die; MAX_TRACKED_DIES]; ubos_machine::MAX_CHAINS] = [const {
+    [const {
+        Die {
+            mc: portable_atomic::AtomicI32::new(0),
+            at: portable_atomic::AtomicU64::new(u64::MAX),
+        }
+    }; MAX_TRACKED_DIES]
+}; ubos_machine::MAX_CHAINS];
+
+/// Keep `value` as the last reading of `chip` of `chain`, taken at `now`.
+/// A chip past [`MAX_TRACKED_DIES`] or a chain past the table is dropped.
+fn record_die(chain: HashboardIndex, chip: ChipAddress, value: Temperature, now: Instant) {
+    let Some(die) = DIES
+        .get(chain.slot())
+        .and_then(|dies| dies.get(chip.slot()))
+    else {
+        return;
+    };
+    die.mc
+        .store(value.millicelsius(), portable_atomic::Ordering::Relaxed);
+    die.at
+        .store(now.as_ticks(), portable_atomic::Ordering::Relaxed);
+}
+
+/// The dies of `chain` as [`Handle::chip_dies`] reads them at `now`.
+fn dies_at<const N: usize>(chain: HashboardIndex, now: Instant) -> [Option<Temperature>; N] {
+    core::array::from_fn(|index| {
+        let die = DIES.get(chain.slot())?.get(index)?;
+        let at = die.at.load(portable_atomic::Ordering::Relaxed);
+        let fresh = at != u64::MAX
+            && now
+                .saturating_duration_since(Instant::from_ticks(at))
+                .as_secs()
+                < MAX_DIE_AGE_SECS;
+        fresh.then(|| {
+            Temperature::from_millicelsius(die.mc.load(portable_atomic::Ordering::Relaxed))
+        })
+    })
+}
+
 /// The last power supply reading in millidegrees, `i32::MIN` until one
 /// lands.
 static PSU_MC: portable_atomic::AtomicI32 = portable_atomic::AtomicI32::new(i32::MIN);
@@ -324,21 +374,14 @@ impl Handle {
         ACKNOWLEDGE.signal(());
     }
 
-    /// The last die of each of the first `N` chips of `chain`, by chain
-    /// address, as their driver reported them. Every entry reads `None`
-    /// when no chip of the chain answered within [`MAX_DIE_AGE_SECS`], so
-    /// a chain that stopped does not show its last dies for ever. Unlike
-    /// [`Self::chains`], this needs no chain sensor: it reads what the
-    /// driver hands to [`Self::submit_chip`].
+    /// The last reading of each of the first `N` chips of `chain`, by
+    /// chain address, from whatever sensor reads them: a board sensor's
+    /// remote diode or the chip itself. A chip with no reading inside
+    /// [`MAX_DIE_AGE_SECS`] reads `None`, so a channel that stops
+    /// reporting does not hold its last value.
     #[must_use]
     pub fn chip_dies<const N: usize>(&self, chain: HashboardIndex) -> [Option<Temperature>; N] {
-        let Some(table) = ChipTable::board().get(chain.slot()) else {
-            return [None; N];
-        };
-        let fresh = table.last_answer().is_some_and(|last| {
-            Instant::now().saturating_duration_since(last).as_secs() < MAX_DIE_AGE_SECS
-        });
-        core::array::from_fn(|index| table.die(index).filter(|_| fresh))
+        dies_at::<N>(chain, Instant::now())
     }
 
     /// The hottest of the first `N` dies of `chain`; see
@@ -399,11 +442,15 @@ fn take_submitted(submitted: Submitted, temperatures: &mut Temperatures, danger:
 /// the filter of its kind, and check it against the limit of its kind.
 fn take_reading(reading: Reading, temperatures: &mut Temperatures, danger: &mut Danger) {
     publish_reading(reading);
-    if reading.source == TempSource::Psu {
-        PSU_MC.store(
-            reading.value.millicelsius(),
-            portable_atomic::Ordering::Relaxed,
-        );
+    match reading.source {
+        TempSource::Psu => {
+            PSU_MC.store(
+                reading.value.millicelsius(),
+                portable_atomic::Ordering::Relaxed,
+            );
+        }
+        TempSource::Chip { chain, chip } => record_die(chain, chip, reading.value, Instant::now()),
+        _ => {}
     }
     temperatures.update(reading);
     danger.on_reading(reading);
@@ -483,4 +530,68 @@ macro_rules! thermal_task {
             ubos_thermal::run(&mut readings, &mut runner, config_handle).await
         }
     };
+}
+
+#[cfg(test)]
+mod die_tests {
+    use super::*;
+
+    // The last chain slot, which no other test in this crate reads.
+    const CHAIN: HashboardIndex = HashboardIndex(2);
+
+    #[test]
+    fn a_chip_reading_is_kept_per_chip_and_expires_on_its_own() {
+        let start = Instant::from_secs(1_000);
+        record_die(
+            CHAIN,
+            ChipAddress::One(0),
+            Temperature::from_celsius(77),
+            start,
+        );
+        record_die(
+            CHAIN,
+            ChipAddress::One(2),
+            Temperature::from_celsius(88),
+            start,
+        );
+        assert_eq!(
+            dies_at::<4>(CHAIN, start),
+            [
+                Some(Temperature::from_celsius(77)),
+                None,
+                Some(Temperature::from_celsius(88)),
+                None
+            ]
+        );
+        // Chip 0 keeps reporting; chip 2 went quiet and drops out alone.
+        let later = start + embassy_time::Duration::from_secs(MAX_DIE_AGE_SECS);
+        record_die(
+            CHAIN,
+            ChipAddress::One(0),
+            Temperature::from_celsius(78),
+            later,
+        );
+        assert_eq!(
+            dies_at::<4>(CHAIN, later),
+            [Some(Temperature::from_celsius(78)), None, None, None]
+        );
+    }
+
+    #[test]
+    fn a_reading_past_the_table_is_dropped() {
+        let at = Instant::from_secs(5);
+        record_die(
+            CHAIN,
+            ChipAddress::One(200),
+            Temperature::from_celsius(50),
+            at,
+        );
+        record_die(
+            HashboardIndex(200),
+            ChipAddress::One(0),
+            Temperature::from_celsius(50),
+            at,
+        );
+        assert_eq!(dies_at::<1>(HashboardIndex(200), at), [None]);
+    }
 }

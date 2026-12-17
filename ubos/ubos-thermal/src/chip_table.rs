@@ -79,13 +79,6 @@ impl ChipTable {
             .store(now.as_ticks(), Ordering::Relaxed);
     }
 
-    /// The last die of the chip at `index`, absent until it reports one
-    /// and for an index past the table.
-    pub(crate) fn die(&self, index: usize) -> Option<Temperature> {
-        let stored = self.temperatures_mc.get(index)?.load(Ordering::Relaxed);
-        (stored != NO_TEMPERATURE).then(|| Temperature::from_millicelsius(stored))
-    }
-
     /// When any chip last answered, absent until one has.
     pub(crate) fn last_answer(&self) -> Option<Instant> {
         let ticks = self.last_answer_ticks.load(Ordering::Relaxed);

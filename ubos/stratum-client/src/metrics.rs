@@ -194,6 +194,13 @@ impl PoolCountersHandle {
 
     /// Shares the pool has rejected since boot, summed across every pool
     /// slot.
+    /// The counters of pool slot `slot` since boot, or `None` past the
+    /// slots there are.
+    #[must_use]
+    pub fn pool(&self, slot: usize) -> Option<PoolMetricsSnapshot> {
+        for_slot(slot).map(PoolMetrics::snapshot)
+    }
+
     #[must_use]
     pub fn shares_rejected(&self) -> u64 {
         POOL_METRICS.iter().map(PoolMetrics::shares_rejected).sum()

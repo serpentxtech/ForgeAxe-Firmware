@@ -40,7 +40,7 @@ use ubos_http::{
     RequestParts, Service, Status, read_body, write_json_response, write_message, write_status_only,
 };
 
-use crate::schema::info::{ApiInfo, ApiInfoChain, ApiInfoOta, MAX_INFO_CHIPS};
+use crate::schema::info::{ApiInfo, ApiInfoChain, ApiInfoOta, ApiPoolStats, MAX_INFO_CHIPS};
 use crate::schema::state::{ApiMiningState, ApiPauseReason};
 
 /// Whether the board is paused and the reason it gives, for both info
@@ -74,7 +74,7 @@ mod tests;
 /// array at `MAX_CHAINS`, and pins its length under this size, so a new
 /// field that outgrows the buffer fails there instead of truncating the
 /// tail.
-const API_INFO_BODY_BUFFER_SIZE: usize = 2560;
+const API_INFO_BODY_BUFFER_SIZE: usize = 3072;
 
 const CONFIG_ACK_BODY: &[u8] = b"{\"ok\":true}";
 
@@ -216,6 +216,13 @@ impl RestApiService {
                 .map_or_else(Voltage::default, |r| r.output_voltage_measured),
             psu_fault: psu_reading.is_some_and(|r| r.sensor_fault),
             psu_temp_c: self.thermal.psu().map(Temperature::celsius_i32),
+            pool_stats: (0..ubos_config::POOL_SLOTS)
+                .map(|slot| {
+                    self.stratum
+                        .pool(slot)
+                        .map_or_else(ApiPoolStats::default, ApiPoolStats::from)
+                })
+                .collect(),
             pools: self.stratum.pool_alive_bitmap(),
             net_confirm_seconds: self.config.pending_seconds_remaining(),
             running: matches!(mining_state, Some(ubos_mining::MiningState::Running)),

@@ -133,8 +133,9 @@ impl Window {
     /// boot, when the chains should hash at `expected_hps`. A clock that
     /// changed since the last sample, or a share count that went
     /// backwards, as after a counter reset, starts the window again at
-    /// this sample.
-    pub fn record(&mut self, now_ms: u64, shares: u64, expected_hps: u64) {
+    /// this sample. Returns `true` when it did.
+    pub fn record(&mut self, now_ms: u64, shares: u64, expected_hps: u64) -> bool {
+        let mut restarted = false;
         let expected_hashes = match self.samples.back() {
             Some(last)
                 if shares >= last.shares
@@ -146,6 +147,7 @@ impl Window {
             }
             Some(_) => {
                 self.samples.clear();
+                restarted = true;
                 0
             }
             None => 0,
@@ -160,6 +162,7 @@ impl Window {
             expected_hashes,
             expected_hps,
         });
+        restarted
     }
 
     /// The rate over the window, or `None` until it spans
@@ -322,21 +325,24 @@ pub async fn run_error_rate(
         let rate = WINDOW.lock(|window| {
             let mut window = window.borrow_mut();
             if hashing {
-                window.record(now_ms, shares, expected.hps());
-                window.rate()
+                let restarted = window.record(now_ms, shares, expected.hps());
+                (restarted, window.rate())
             } else {
                 window.clear();
-                None
+                (true, None)
             }
         });
-        if let Some(rate) = rate {
-            if state.judge(&config.error_guard(), &rate, now_ms)
-                && step_down(config, bounds, &rate, running_khz).await
-            {
-                WINDOW.lock(|window| window.borrow_mut().clear());
-                state.reset();
-            }
-        } else if !hashing {
+        let (restarted, rate) = rate;
+        // A window that started again is judged afresh: strikes from the
+        // clock before it do not count toward the next step.
+        if restarted {
+            state.reset();
+        }
+        if let Some(rate) = rate
+            && state.judge(&config.error_guard(), &rate, now_ms)
+            && step_down(config, bounds, &rate, running_khz).await
+        {
+            WINDOW.lock(|window| window.borrow_mut().clear());
             state.reset();
         }
         ticker.next().await;
@@ -465,6 +471,15 @@ mod tests {
         let rate = window.rate().expect("the window holds enough shares");
         assert_eq!(rate.error_millipercent, 0);
         assert_eq!(rate.window_seconds, 600);
+    }
+
+    #[test]
+    fn record_says_when_the_window_started_again() {
+        let mut window = Window::new();
+        assert!(!window.record(0, 0, HPS));
+        assert!(!window.record(15_000, 15, HPS));
+        assert!(window.record(30_000, 30, 2 * HPS), "a clock change");
+        assert!(window.record(45_000, 5, 2 * HPS), "a counter reset");
     }
 
     #[test]
