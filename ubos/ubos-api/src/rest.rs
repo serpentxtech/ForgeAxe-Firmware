@@ -31,7 +31,7 @@ use embassy_net::Stack;
 use embassy_time::{Duration, Instant, Timer};
 use embedded_io_async::{Read, Write};
 use ubos_core::index::HashboardIndex;
-use ubos_core::units::{FanPwm, FanRpm, Power, Voltage};
+use ubos_core::units::{FanPwm, FanRpm, Power, Temperature, Voltage};
 use ubos_logging::{info, warn};
 use ubos_manager::{Handle as ManagerHandle, Message as ManagerMessage};
 use ubos_thermal::Handle as ThermalHandle;
@@ -40,7 +40,7 @@ use ubos_http::{
     RequestParts, Service, Status, read_body, write_json_response, write_message, write_status_only,
 };
 
-use crate::schema::info::{ApiInfo, ApiInfoChain, ApiInfoOta};
+use crate::schema::info::{ApiInfo, ApiInfoChain, ApiInfoOta, MAX_INFO_CHIPS};
 use crate::schema::state::{ApiMiningState, ApiPauseReason};
 
 /// Whether the board is paused and the reason it gives, for both info
@@ -74,7 +74,7 @@ mod tests;
 /// array at `MAX_CHAINS`, and pins its length under this size, so a new
 /// field that outgrows the buffer fails there instead of truncating the
 /// tail.
-const API_INFO_BODY_BUFFER_SIZE: usize = 2048;
+const API_INFO_BODY_BUFFER_SIZE: usize = 2560;
 
 const CONFIG_ACK_BODY: &[u8] = b"{\"ok\":true}";
 
@@ -215,6 +215,7 @@ impl RestApiService {
             psu_voltage_measured: psu_reading
                 .map_or_else(Voltage::default, |r| r.output_voltage_measured),
             psu_fault: psu_reading.is_some_and(|r| r.sensor_fault),
+            psu_temp_c: self.thermal.psu().map(Temperature::celsius_i32),
             pools: self.stratum.pool_alive_bitmap(),
             net_confirm_seconds: self.config.pending_seconds_remaining(),
             running: matches!(mining_state, Some(ubos_mining::MiningState::Running)),
@@ -229,7 +230,8 @@ impl RestApiService {
                 .enumerate()
                 .zip(HashboardIndex::range(chain_readings.slots()))
                 .map(|((chain, stats), index)| {
-                    ApiInfoChain::new(chain, stats, chain_readings.hottest(index))
+                    let dies = self.thermal.chip_dies::<MAX_INFO_CHIPS>(index);
+                    ApiInfoChain::new(chain, stats, chain_readings.hottest(index), &dies)
                 })
                 .collect(),
             ip: crate::system::build_ip_string(self.net),

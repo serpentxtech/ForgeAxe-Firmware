@@ -165,7 +165,7 @@ impl Engine {
             Mode::Solid => scale(look.color, peak),
             Mode::Breathe => scale(look.color, breathe(peak, now_ms, period_ms)),
             Mode::Status => status(look, inputs.activity, peak, now_ms, period_ms),
-            Mode::Temperature => temperature(look, inputs, peak, now_ms, period_ms),
+            Mode::Temperature => temperature(look, inputs, peak, now_ms),
         }
     }
 }
@@ -221,7 +221,7 @@ fn blink_on(now_ms: u64) -> bool {
 
 fn status(look: &Look, activity: Activity, peak: u8, now_ms: u64, period_ms: u64) -> RGB8 {
     match activity {
-        Activity::Mining => scale(look.color, breathe(peak, now_ms, period_ms)),
+        Activity::Mining => scale(look.color, peak),
         Activity::Starting => scale(STARTING, breathe(peak, now_ms, period_ms / 2)),
         Activity::WaitingForPool => scale(WAITING, breathe(peak, now_ms, period_ms)),
         Activity::Stopped => scale(STOPPED, peak / 2),
@@ -229,12 +229,14 @@ fn status(look: &Look, activity: Activity, peak: u8, now_ms: u64, period_ms: u64
     }
 }
 
-fn temperature(look: &Look, inputs: &Inputs, peak: u8, now_ms: u64, period_ms: u64) -> RGB8 {
+fn temperature(look: &Look, inputs: &Inputs, peak: u8, now_ms: u64) -> RGB8 {
     if inputs.activity == Activity::Danger {
         return scale(STOPPED, if blink_on(now_ms) { peak } else { 0 });
     }
+    // No reading yet: a steady dim white, so it is not taken for a
+    // colour of the gradient.
     let Some(hottest_mc) = inputs.hottest_mc else {
-        return scale(WHITE, breathe(peak / 2, now_ms, period_ms));
+        return scale(WHITE, peak / 3);
     };
     let cool_mc = i32::from(look.cool_c) * 1000;
     let hot_mc = i32::from(look.hot_c) * 1000;
@@ -403,6 +405,11 @@ mod tests {
         let at = |engine: &mut Engine, activity| engine.frame(&lighting, &inputs(activity), 1500);
         let mining = at(&mut engine, Activity::Mining);
         assert!(mining.r > mining.b, "mining shows the operator colour");
+        assert_eq!(
+            engine.frame(&lighting, &inputs(Activity::Mining), 0),
+            mining,
+            "mining holds the colour steady"
+        );
         let waiting = at(&mut engine, Activity::WaitingForPool);
         assert!(waiting.b > waiting.r);
         let starting = at(&mut engine, Activity::Starting);
@@ -456,5 +463,10 @@ mod tests {
         input.hottest_mc = None;
         let waiting = engine.frame(&lighting, &input, 0);
         assert!(waiting.r == waiting.g && waiting.g == waiting.b && waiting.r > 0);
+        assert_eq!(
+            engine.frame(&lighting, &input, 1_500),
+            waiting,
+            "steady, not breathing"
+        );
     }
 }

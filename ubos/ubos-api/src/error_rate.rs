@@ -20,11 +20,13 @@
 //! clock even while a chip returns garbage for part of its work: an
 //! undervolted chip reads as a slower one. The error rate compares the
 //! valid shares with the hashes the chips should have done at the clock
-//! they ran, `frequency * cores * chips` integrated over time, so a ramp
-//! or a retune inside the window is counted at the clock of each moment.
+//! they ran, `frequency * cores * chips` over time.
 //!
-//! The window only holds time the chips had pool work: a stopped miner,
-//! or a chain with no pool, clears it, so an outage never reads as error.
+//! The window only holds time at one steady clock with pool work: a
+//! clock change, as in the ramp after boot or a retune, a stopped miner,
+//! or a chain with no pool starts it again, so none of them reads as
+//! error. A ramp moves the clock in steps the samples cannot see between,
+//! which is why it is left out rather than averaged.
 //!
 //! A board publishes its chain layout with [`publish_chip_layout`] and
 //! spawns [`error_rate_task!`].
@@ -48,6 +50,9 @@ pub const WINDOW_SAMPLES: usize = 41;
 /// statistical noise of a count `n` is `1/sqrt(n)`, so 400 shares keep it
 /// near five percent of the rate.
 pub const MIN_SHARES: u64 = 400;
+
+/// The shortest window that reports a rate.
+pub const MIN_WINDOW_SECONDS: u64 = 60;
 
 /// A window this long or longer is full enough for the error guard to
 /// judge.
@@ -125,18 +130,19 @@ impl Window {
     }
 
     /// Add a sample at `now_ms` with `shares` valid shares counted since
-    /// boot, when the chains should hash at `expected_hps`. The work
-    /// between two samples is the mean of their rates over the time
-    /// between them, so a ramp counts the clock it passed through. A share
-    /// count that went backwards, as after a counter reset, starts the
-    /// window again.
+    /// boot, when the chains should hash at `expected_hps`. A clock that
+    /// changed since the last sample, or a share count that went
+    /// backwards, as after a counter reset, starts the window again at
+    /// this sample.
     pub fn record(&mut self, now_ms: u64, shares: u64, expected_hps: u64) {
         let expected_hashes = match self.samples.back() {
-            Some(last) if shares >= last.shares && now_ms > last.at_ms => {
+            Some(last)
+                if shares >= last.shares
+                    && now_ms > last.at_ms
+                    && last.expected_hps == expected_hps =>
+            {
                 let elapsed_ms = u128::from(now_ms - last.at_ms);
-                let mean_hps =
-                    u128::midpoint(u128::from(last.expected_hps), u128::from(expected_hps));
-                last.expected_hashes + mean_hps * elapsed_ms / 1000
+                last.expected_hashes + u128::from(expected_hps) * elapsed_ms / 1000
             }
             Some(_) => {
                 self.samples.clear();
@@ -156,14 +162,18 @@ impl Window {
         });
     }
 
-    /// The rate over the window, or `None` until it holds
-    /// [`MIN_SHARES`] valid shares.
+    /// The rate over the window, or `None` until it spans
+    /// [`MIN_WINDOW_SECONDS`] and holds [`MIN_SHARES`] valid shares.
     #[must_use]
     pub fn rate(&self) -> Option<ErrorRate> {
         let (first, last) = (self.samples.front()?, self.samples.back()?);
         let valid_shares = last.shares.checked_sub(first.shares)?;
         let expected_hashes = last.expected_hashes.checked_sub(first.expected_hashes)?;
-        if valid_shares < MIN_SHARES || expected_hashes == 0 {
+        let window_ms = last.at_ms - first.at_ms;
+        if window_ms < MIN_WINDOW_SECONDS * 1000
+            || valid_shares < MIN_SHARES
+            || expected_hashes == 0
+        {
             return None;
         }
         let valid_hashes = u128::from(valid_shares) * u128::from(Shares::HASHES_PER_SHARE);
@@ -173,7 +183,7 @@ impl Window {
         let error = 100_000_i64 - i64::try_from(valid_per_hundred_thousand).unwrap_or(i64::MAX);
         let expected_shares = expected_hashes / u128::from(Shares::HASHES_PER_SHARE);
         Some(ErrorRate {
-            window_seconds: (last.at_ms - first.at_ms) / 1000,
+            window_seconds: window_ms / 1000,
             valid_shares,
             expected_shares: u64::try_from(expected_shares).unwrap_or(u64::MAX),
             error_millipercent: i32::try_from(error.clamp(-100_000, 100_000)).unwrap_or(0),
@@ -437,17 +447,35 @@ mod tests {
     }
 
     #[test]
-    fn a_ramp_counts_the_clock_it_passed_through() {
+    fn a_clock_change_starts_the_window_again() {
         let mut window = Window::new();
-        // The clock rises at an even rate; between two samples the chips
-        // do the mean of the two rates.
         let mut shares = 0;
+        // A ramp: the clock climbs every sample and nothing is reported.
+        for step in 0..10u64 {
+            window.record(step * 15_000, shares, (step + 1) * HPS);
+            shares += 15 * (step + 2);
+            assert_eq!(window.rate(), None);
+        }
+        // The clock settles; the window holds only the steady part.
+        let settled = 10 * 15_000;
         for step in 0..=40u64 {
-            window.record(step * 15_000, shares, (40 + 2 * step) * HPS);
-            shares += 15 * (41 + 2 * step);
+            window.record(settled + step * 15_000, shares, 10 * HPS);
+            shares += 150;
         }
         let rate = window.rate().expect("the window holds enough shares");
         assert_eq!(rate.error_millipercent, 0);
+        assert_eq!(rate.window_seconds, 600);
+    }
+
+    #[test]
+    fn no_rate_in_the_first_minute() {
+        let mut window = Window::new();
+        for step in 0..=3u64 {
+            window.record(step * 15_000, step * 15 * 100, 100 * HPS);
+        }
+        assert_eq!(window.rate(), None, "45 s is too short");
+        window.record(60_000, 6_000, 100 * HPS);
+        assert!(window.rate().is_some());
     }
 
     #[test]

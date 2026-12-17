@@ -266,6 +266,14 @@
             "description": "`true` when the supply reports a sensor fault.",
             "type": "boolean"
           },
+          "psu_temp_c": {
+            "description": "The supply's own temperature in whole degrees Celsius, or `null`\non a board without that sensor.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "psu_voltage_measured_mv": {
             "description": "Output voltage the supply measured. The body carries it as\ninteger millivolts under `psu_voltage_measured_mv`.",
             "format": "uint32",
@@ -307,6 +315,7 @@
           "psu_voltage_set_mv",
           "psu_voltage_measured_mv",
           "psu_fault",
+          "psu_temp_c",
           "pools",
           "net_confirm_seconds",
           "running",
@@ -332,6 +341,18 @@
             "maximum": 255,
             "minimum": 0,
             "type": "integer"
+          },
+          "chip_temps_c": {
+            "description": "The last die of each chip, by chain address, in whole degrees\nCelsius: one entry per enumerated chip, up to eight, `null` for a\nchip with no recent reading.",
+            "items": {
+              "format": "int32",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxItems": 8,
+            "type": "array"
           },
           "chips": {
             "description": "Chips the chain enumerated.",
@@ -382,6 +403,7 @@
           "frequency_khz",
           "hashrate",
           "hottest_chip_c",
+          "chip_temps_c",
           "pool"
         ],
         "type": "object"
@@ -1140,7 +1162,7 @@
           },
           {
             "const": "Status",
-            "description": "The colour while mining. Other states take their own colours:\nblue while waiting for a pool, amber while starting, red when\nstopped or held by a danger limit.",
+            "description": "The colour, steady, while mining. Other states take their own\ncolours: blue, breathing, while waiting for a pool; amber,\nbreathing, while starting; red when stopped or held by a danger\nlimit.",
             "type": "string"
           },
           {

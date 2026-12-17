@@ -93,12 +93,44 @@ function errorClass(rate: ErrorRate | null | undefined): string {
 }
 
 function errorTitle(rate: ErrorRate | null | undefined): string {
-  if (!rate) return 'Reads about 30 s after mining starts, and starts again whenever the miner stops or a chain has no pool work.';
+  if (!rate) return 'Reads after a minute at a steady clock. Starts again when the clock changes, the miner stops or a chain has no pool work.';
   const noise = 100 / Math.sqrt(Math.max(rate.validShares, 1));
   return (
     `±${noise.toFixed(2)} % noise over ${Math.round(rate.windowSeconds / 60)} min: ` +
     `${rate.validShares} valid of ${rate.expectedShares} expected shares`
   );
+}
+
+// Two hashrates sharing one unit when they can, so the pair fits a card.
+function fmtHrPair(real: number | null | undefined, expected: number | null | undefined): string {
+  if (!expected) return fmtHr(real);
+  const a = fmtHr(real);
+  const b = fmtHr(expected);
+  const unit = b.slice(b.indexOf(' '));
+  return a.endsWith(unit) ? a.slice(0, -unit.length) + ' / ' + b : a + ' / ' + b;
+}
+
+// Joules per terahash from the wall power and the hashrate.
+function fmtEfficiency(powerMw: number | null | undefined, hashrate: number | null | undefined): string {
+  if (!powerMw || !hashrate) return '–';
+  return (powerMw / 1000 / (hashrate / 1e12)).toFixed(1) + ' J/TH';
+}
+
+// Every chip's die, coloured against the board's chip halt limit: amber
+// within 20 °C of it, red within 10 °C. The hottest chip is underlined.
+function chipTemps(info: Info | null | undefined, limitC: number | null) {
+  const dies = (info?.chains ?? []).flatMap((chain) => chain.chip_temps_c ?? []);
+  if (!dies.some((die) => die != null)) return '–';
+  const hottest = Math.max(...dies.map((die) => die ?? -Infinity));
+  return dies.map((die, index) => {
+    const cls =
+      die == null || limitC === null ? '' : die >= limitC - 10 ? 'temp-red' : die >= limitC - 20 ? 'err-warn' : 'temp-ok';
+    return (
+      <span key={index} class={'chip ' + cls + (die === hottest ? ' hottest' : '')} title={`Chip ${index}`}>
+        {die == null ? '–' : die + ' °C'}
+      </span>
+    );
+  });
 }
 
 function StatCard({ label, value, cls, wide }: StatCardProps) {
@@ -264,17 +296,26 @@ export default function Dashboard({ shown }: DashboardProps) {
       </div>
 
       <aside class="side">
-        <StatCard label="Real Hashrate" value={fmtHr(info?.hashrate)} />
         <StatCard
-          label="Error rate (10 min) / Expected"
+          label="Hashrate / Expected"
+          value={fmtHrPair(info?.hashrate, info?.expected_hashrate)}
+        />
+        <StatCard
+          label="Error rate (10 min)"
           value={
-            <>
-              <span class={errorClass(info?.error_rate)} title={errorTitle(info?.error_rate)}>
-                {fmtError(info?.error_rate)}
-              </span>{' '}
-              / <span>{info?.expected_hashrate ? fmtHr(info.expected_hashrate) : '–'}</span>
-            </>
+            <span class={errorClass(info?.error_rate)} title={errorTitle(info?.error_rate)}>
+              {fmtError(info?.error_rate)}
+            </span>
           }
+        />
+        <div class="card wide">
+          <div class="k">Chip temperatures</div>
+          <div class="v chips">{chipTemps(info, tempThresh?.chipC ?? null)}</div>
+        </div>
+        <StatCard label="Efficiency" value={fmtEfficiency(info?.power_in_mw, info?.hashrate)} />
+        <StatCard
+          label="Power in / out"
+          value={<><span>{fmtPower(info?.power_in_mw)}</span> / <span>{fmtPower(info?.power_out_mw)}</span></>}
         />
         <StatCard
           label="Temperature / Target"
@@ -289,10 +330,7 @@ export default function Dashboard({ shown }: DashboardProps) {
             )
           }
         />
-        <StatCard
-          label="Power in / out"
-          value={<><span>{fmtPower(info?.power_in_mw)}</span> / <span>{fmtPower(info?.power_out_mw)}</span></>}
-        />
+        <StatCard label="PSU temperature" value={info?.psu_temp_c != null ? info.psu_temp_c + ' °C' : '–'} />
         <StatCard
           label="Voltage set / measured"
           value={<><span>{fmtVolts(info?.psu_voltage_set_mv)}</span> / <span>{fmtVolts(measuredVoltage)}</span></>}
@@ -311,7 +349,7 @@ export default function Dashboard({ shown }: DashboardProps) {
           <StatusDot text={dash.link ? 'Alive' : 'Dead'} />
         </div>
         <StatCard label="Time UTC" value={info?.time ? info.time.replace(/ UTC$/, '') : '–'} />
-        <StatCard label="Ambient Temperature" value={temperature?.ambient != null ? temperature.ambient + ' °C' : '–'} />
+        {temperature?.ambient != null && <StatCard label="Ambient Temperature" value={temperature.ambient + ' °C'} />}
       </aside>
 
       {visibleChains(info).length > 0 && (

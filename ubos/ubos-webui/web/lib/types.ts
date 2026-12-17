@@ -27,6 +27,8 @@ export interface ChainInfo {
   frequency_khz: number;
   hashrate: number;
   hottest_chip_c: number | null;
+  /** The last die of each chip, by chain address, in °C; `null` for a chip with no recent reading. */
+  chip_temps_c?: (number | null)[];
   /** The pool slot whose work the chain was last given; `null` when it has none. */
   pool?: number | null;
 }
@@ -56,6 +58,8 @@ export interface Info {
   psu_voltage_set_mv?: number;
   psu_voltage_measured_mv?: number;
   psu_fault?: boolean;
+  /** The supply's own temperature in °C, `null` without that sensor. */
+  psu_temp_c?: number | null;
   /** Bitmask of live pool slots: bit N set means slot N is alive. */
   pools?: number;
   net_confirm_seconds?: number;

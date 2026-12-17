@@ -47,6 +47,7 @@ function info() {
     psu_voltage_set_mv: 12000,
     psu_voltage_measured_mv: 11940,
     psu_fault: false,
+    psu_temp_c: 64,
     pools: 0b001, // slot 0 alive
     net_confirm_seconds: 0,
     running: pauseReason === null,
@@ -93,10 +94,10 @@ function temperatures() {
 // is one more than MAX_CHAINS allows; a real board never reports the
 // fourth. The mock runs the whole card, not the machine limit.
 const CHAINS: ChainInfo[] = [
-  { chain: 0, state: 'present', chips: 105, frequency_khz: 500000, hashrate: 6e11, hottest_chip_c: 68, pool: 0 },
-  { chain: 1, state: 'absent', chips: 0, frequency_khz: 0, hashrate: 0, hottest_chip_c: null, pool: null },
-  { chain: 2, state: 'faulted', chips: 0, frequency_khz: 0, hashrate: 0, hottest_chip_c: null, pool: null },
-  { chain: 3, state: 'unknown', chips: 0, frequency_khz: 0, hashrate: 0, hottest_chip_c: null, pool: null },
+  { chain: 0, state: 'present', chips: 105, frequency_khz: 500000, hashrate: 6e11, hottest_chip_c: 88, chip_temps_c: [77, 81, 88, 72], pool: 0 },
+  { chain: 1, state: 'absent', chips: 0, frequency_khz: 0, hashrate: 0, hottest_chip_c: null, chip_temps_c: [], pool: null },
+  { chain: 2, state: 'faulted', chips: 0, frequency_khz: 0, hashrate: 0, hottest_chip_c: null, chip_temps_c: [], pool: null },
+  { chain: 3, state: 'unknown', chips: 0, frequency_khz: 0, hashrate: 0, hottest_chip_c: null, chip_temps_c: [], pool: null },
 ];
 
 const CONFIG = {

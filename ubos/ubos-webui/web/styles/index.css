@@ -1918,3 +1918,13 @@ input[type="file"]::file-selector-button:hover {
 .badge.error {
   background: var(--red);
 }
+
+/* Chip temperature card: every die on one row, the hottest underlined. */
+.v.chips {
+  display: flex;
+  gap: 24px;
+}
+
+.v .chip.hottest {
+  text-decoration: underline;
+}

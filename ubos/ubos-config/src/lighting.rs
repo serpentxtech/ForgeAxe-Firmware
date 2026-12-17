@@ -55,9 +55,10 @@ pub enum LightingMode {
     Solid,
     /// The colour, rising and falling over the period.
     Breathe,
-    /// The colour while mining. Other states take their own colours:
-    /// blue while waiting for a pool, amber while starting, red when
-    /// stopped or held by a danger limit.
+    /// The colour, steady, while mining. Other states take their own
+    /// colours: blue, breathing, while waiting for a pool; amber,
+    /// breathing, while starting; red when stopped or held by a danger
+    /// limit.
     Status,
     /// A gradient from green to red over the hottest chip temperature.
     Temperature,

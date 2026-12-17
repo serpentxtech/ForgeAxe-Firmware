@@ -42,7 +42,7 @@ use ubos_mining::stats::ChainPresence;
 
 /// Pinned exactly, so a field addition that still fits the buffer is
 /// noticed here.
-const WORST_CASE_INFO_BODY_LEN: usize = 1895;
+const WORST_CASE_INFO_BODY_LEN: usize = 2184;
 
 /// A `&'static str` of `len` copies of `text`. [`ApiInfo`] takes
 /// `&'static str`, and a leak in a test costs nothing.
@@ -62,6 +62,11 @@ fn api_info_body_fits_in_buffer() {
             frequency: Frequency::from_khz(u32::MAX),
             hashrate: Hashrate::from_hps(u64::MAX),
             hottest_chip_c: Some(chain_hottest_c),
+            chip_temps_c: core::iter::repeat_n(
+                Some(chain_hottest_c),
+                crate::schema::info::MAX_INFO_CHIPS,
+            )
+            .collect(),
             pool: None,
         })
         .collect();
@@ -84,6 +89,7 @@ fn api_info_body_fits_in_buffer() {
         psu_voltage_set: Voltage::from_mv(u32::MAX),
         psu_voltage_measured: Voltage::from_mv(u32::MAX),
         psu_fault: true,
+        psu_temp_c: Some(chain_hottest_c),
         pools: u8::MAX,
         net_confirm_seconds: u64::MAX,
         running: true,
@@ -143,6 +149,7 @@ fn api_info_body_fits_in_buffer() {
          \"psu_voltage_set_mv\":{max_u32},\
          \"psu_voltage_measured_mv\":{max_u32},\
          \"psu_fault\":true,\
+         \"psu_temp_c\":{chain_hottest_c},\
          \"pools\":{max_u8},\
          \"net_confirm_seconds\":{max_u64},\
          \"running\":true,\
@@ -151,6 +158,8 @@ fn api_info_body_fits_in_buffer() {
          \"pause_reason\":\"temperatureUnreadable\",\
          \"chains\":["
     );
+    let dies =
+        std::vec![std::format!("{chain_hottest_c}"); crate::schema::info::MAX_INFO_CHIPS].join(",");
     for chain in 0..ubos_mining::stats::MAX_CHAINS {
         if chain > 0 {
             expected.push(',');
@@ -163,6 +172,7 @@ fn api_info_body_fits_in_buffer() {
              \"frequency_khz\":{max_u32},\
              \"hashrate\":{max_u64},\
              \"hottest_chip_c\":{chain_hottest_c},\
+             \"chip_temps_c\":[{dies}],\
              \"pool\":null}}",
             u16::MAX,
         );
@@ -224,6 +234,7 @@ fn api_info_without_ota_leaves_the_key_out() {
         psu_voltage_set: Voltage::default(),
         psu_voltage_measured: Voltage::default(),
         psu_fault: false,
+        psu_temp_c: None,
         pools: 0,
         net_confirm_seconds: 0,
         running: false,
@@ -381,7 +392,10 @@ fn api_info_chain_renders_each_chain() {
         .iter()
         .enumerate()
         .zip([72, 60].map(|celsius| Some(ubos_core::units::Temperature::from_celsius(celsius))))
-        .map(|((chain, stats), hottest)| ApiInfoChain::new(chain, stats, hottest))
+        .map(|((chain, stats), hottest)| {
+            let dies = [Some(ubos_core::units::Temperature::from_celsius(70)); 2];
+            ApiInfoChain::new(chain, stats, hottest, &dies)
+        })
         .collect();
     let mut buffer = [0u8; 512];
     let len = serde_json_core::to_slice(&chains, &mut buffer).expect("two chains fit the probe");
@@ -392,7 +406,7 @@ fn api_info_chain_renders_each_chain() {
         "chain 0 fields missing or wrong: {json}"
     );
     assert!(
-        json.contains("\"hottest_chip_c\":72,\"pool\":null}"),
+        json.contains("\"hottest_chip_c\":72,\"chip_temps_c\":[70,70],\"pool\":null}"),
         "chain 0 hottest_chip_c or pool missing or wrong: {json}"
     );
     assert!(
@@ -400,7 +414,7 @@ fn api_info_chain_renders_each_chain() {
         "chain 1 fields missing or wrong: {json}"
     );
     assert!(
-        json.contains("\"hottest_chip_c\":null,\"pool\":null}"),
+        json.contains("\"hottest_chip_c\":null,\"chip_temps_c\":[],\"pool\":null}"),
         "chain 1 is absent and must not show a temperature: {json}"
     );
 }

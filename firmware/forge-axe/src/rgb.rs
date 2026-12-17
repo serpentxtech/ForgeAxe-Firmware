@@ -35,6 +35,9 @@ use ubos_rp::rgb::Ws2812Ring;
 
 pub const LED_COUNT: usize = 16;
 
+/// Chips the ring reads the temperature of: the four BM1370 of the chain.
+const LED_CHIPS: usize = 4;
+
 /// The ring's state machine on `PIO1`.
 pub const STATE_MACHINE: usize = 0;
 
@@ -94,9 +97,10 @@ pub async fn lighting_task(
         let look = look_of(&config.lighting());
         let inputs = Inputs {
             activity: activity(mining, thermal),
+            // This board runs no chain sensor, so the hottest die comes
+            // from what the chain's driver reports.
             hottest_mc: thermal
-                .chains()
-                .hottest(HashboardIndex(0))
+                .hottest_die::<LED_CHIPS>(HashboardIndex(0))
                 .map(ubos_core::units::Temperature::millicelsius),
             shares_accepted: stratum.shares_accepted(),
         };

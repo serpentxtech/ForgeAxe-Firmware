@@ -34,9 +34,9 @@ const MODE_HELP: Record<LightingMode, string> = {
   Solid: 'The colour, steady.',
   Breathe: 'The colour, rising and falling once per period. The default.',
   Status:
-    'The colour while mining. Blue while waiting for a pool, amber while starting, red when stopped, blinking red at a danger limit.',
+    'The colour, steady, while mining. Breathing blue while waiting for a pool, breathing amber while starting, red when stopped, blinking red at a danger limit. The period sets the breathing.',
   Temperature:
-    'Green at the cool point, yellow halfway, red at the hot point, blinking red above it. Follows the hottest chip.',
+    'Green at the cool point, yellow halfway, red at the hot point, blinking red above it. Follows the hottest chip. Dim white until a chip reports.',
 };
 
 const hex = (n: number): string => n.toString(16).padStart(2, '0');

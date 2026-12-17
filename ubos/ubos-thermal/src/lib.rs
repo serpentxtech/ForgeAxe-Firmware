@@ -182,6 +182,14 @@ static INPUT: Channel<CSMutex, Submitted, INPUT_DEPTH> = Channel::new();
 /// The filtered temperatures the firmware's one thermal task publishes.
 static WATCHES: Watches = Watches::new();
 
+/// A die reading older than this reads as absent in
+/// [`Handle::chip_dies`].
+pub const MAX_DIE_AGE_SECS: u64 = 30;
+
+/// The last power supply reading in millidegrees, `i32::MIN` until one
+/// lands.
+static PSU_MC: portable_atomic::AtomicI32 = portable_atomic::AtomicI32::new(i32::MIN);
+
 /// The operator's acknowledge of the dangerous temperature flag, from
 /// [`Handle::acknowledge`]. The loop takes it at the end of a sample,
 /// after the readings of that sample, so a board that is still hot keeps
@@ -316,6 +324,38 @@ impl Handle {
         ACKNOWLEDGE.signal(());
     }
 
+    /// The last die of each of the first `N` chips of `chain`, by chain
+    /// address, as their driver reported them. Every entry reads `None`
+    /// when no chip of the chain answered within [`MAX_DIE_AGE_SECS`], so
+    /// a chain that stopped does not show its last dies for ever. Unlike
+    /// [`Self::chains`], this needs no chain sensor: it reads what the
+    /// driver hands to [`Self::submit_chip`].
+    #[must_use]
+    pub fn chip_dies<const N: usize>(&self, chain: HashboardIndex) -> [Option<Temperature>; N] {
+        let Some(table) = ChipTable::board().get(chain.slot()) else {
+            return [None; N];
+        };
+        let fresh = table.last_answer().is_some_and(|last| {
+            Instant::now().saturating_duration_since(last).as_secs() < MAX_DIE_AGE_SECS
+        });
+        core::array::from_fn(|index| table.die(index).filter(|_| fresh))
+    }
+
+    /// The hottest of the first `N` dies of `chain`; see
+    /// [`Self::chip_dies`].
+    #[must_use]
+    pub fn hottest_die<const N: usize>(&self, chain: HashboardIndex) -> Option<Temperature> {
+        self.chip_dies::<N>(chain).into_iter().flatten().max()
+    }
+
+    /// The last reading of the power supply's own sensor, or `None` on a
+    /// board without one and before it reports.
+    #[must_use]
+    pub fn psu(&self) -> Option<Temperature> {
+        let stored = PSU_MC.load(portable_atomic::Ordering::Relaxed);
+        (stored != i32::MIN).then(|| Temperature::from_millicelsius(stored))
+    }
+
     /// Hand the die temperature that `chip` of `chain` just reported to
     /// thermal, which keeps it as the last die of that chip for the chain
     /// sensor and writes its series. The driver of the chain calls this
@@ -359,6 +399,12 @@ fn take_submitted(submitted: Submitted, temperatures: &mut Temperatures, danger:
 /// the filter of its kind, and check it against the limit of its kind.
 fn take_reading(reading: Reading, temperatures: &mut Temperatures, danger: &mut Danger) {
     publish_reading(reading);
+    if reading.source == TempSource::Psu {
+        PSU_MC.store(
+            reading.value.millicelsius(),
+            portable_atomic::Ordering::Relaxed,
+        );
+    }
     temperatures.update(reading);
     danger.on_reading(reading);
 }

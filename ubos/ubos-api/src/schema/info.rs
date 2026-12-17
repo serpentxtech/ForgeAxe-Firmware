@@ -80,6 +80,9 @@ pub struct ApiInfo {
     pub psu_voltage_measured: Voltage,
     /// `true` when the supply reports a sensor fault.
     pub psu_fault: bool,
+    /// The supply's own temperature in whole degrees Celsius, or `null`
+    /// on a board without that sensor.
+    pub psu_temp_c: Option<i32>,
     /// Bitmask of live pool slots: bit N is set when pool N is alive.
     pub pools: u8,
     /// Seconds left in the network confirm window, or zero when no change
@@ -132,6 +135,9 @@ const _: () = assert!(MAX_CHAINS <= u8::MAX as usize);
 const _: () = assert!(POOL_SLOTS <= u8::MAX as usize);
 
 /// A chain or pool slot index as the byte the wire carries.
+/// The most chips of one chain whose dies `/api/info` lists.
+pub const MAX_INFO_CHIPS: usize = 8;
+
 fn index_u8(index: usize) -> u8 {
     u8::try_from(index).unwrap_or(u8::MAX)
 }
@@ -155,16 +161,34 @@ pub struct ApiInfoChain {
     /// The chain's hottest die in whole degrees Celsius, or `null` before
     /// a reading lands and while the chain is not present.
     pub hottest_chip_c: Option<i32>,
+    /// The last die of each chip, by chain address, in whole degrees
+    /// Celsius: one entry per enumerated chip, up to eight, `null` for a
+    /// chip with no recent reading.
+    #[cfg_attr(feature = "schema", schemars(with = "&[Option<i32>]", length(max = 8)))]
+    pub chip_temps_c: Vec<Option<i32>, MAX_INFO_CHIPS>,
     /// The pool slot the chain mines for, or `null` when it mines for none.
     pub pool: Option<u8>,
 }
 
 impl ApiInfoChain {
     #[must_use]
-    pub fn new(chain: usize, stats: &ChainSnapshot, hottest: Option<Temperature>) -> Self {
+    pub fn new(
+        chain: usize,
+        stats: &ChainSnapshot,
+        hottest: Option<Temperature>,
+        dies: &[Option<Temperature>],
+    ) -> Self {
+        let present = stats.presence.is_present();
+        let dies = dies
+            .iter()
+            .take(usize::from(stats.chips()))
+            .map(|die| die.filter(|_| present));
         // The chain sensor clears a reading on its next sample, so the
         // reading of a chain that was just reset is still in the table.
-        let hottest = hottest.filter(|_| stats.presence.is_present());
+        // A board without a chain sensor reads the hottest of the dies.
+        let hottest = hottest
+            .or_else(|| dies.clone().flatten().max())
+            .filter(|_| present);
         Self {
             chain: index_u8(chain),
             state: stats.presence.into(),
@@ -172,6 +196,7 @@ impl ApiInfoChain {
             frequency: stats.frequency,
             hashrate: stats.hashrate,
             hottest_chip_c: hottest.map(Temperature::celsius_i32),
+            chip_temps_c: dies.map(|die| die.map(Temperature::celsius_i32)).collect(),
             pool: stats.active_pool.map(index_u8),
         }
     }
