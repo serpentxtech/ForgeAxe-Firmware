@@ -259,7 +259,11 @@ main > * {
   flex-direction: column;
   min-width: 0;
   /* Stretch to the sidebar beside it, so no empty band opens below the
-     charts when the sidebar runs taller. */
+     charts when the sidebar runs taller. Size containment keeps the
+     charts out of the row's height: each SVG takes an aspect ratio from
+     the viewBox drawn for its last size, so without it a zoom or resize
+     feeds the panel's height back into itself and it grows. */
+  contain: size;
   min-height: 416px;
   align-self: stretch;
 }
