@@ -252,15 +252,17 @@ pub const BFMX4_HASHBOARD: HashboardDescriptor = HashboardDescriptor {
 };
 
 /// The Forge Axe hashboard: four BM1370 in a single parallel voltage
-/// domain on a 1.2 V rail, driven by a TPS53647 multiphase VRM.
+/// domain on one core rail, driven by a TPS53647 multiphase VRM.
 pub const FORGE_AXE_HASHBOARD: HashboardDescriptor = HashboardDescriptor {
     chip: &BM1370.chip,
     num_voltage_domains: 1,
     num_chips: 4,
-    // SerpentX: raised from 1200 mV to the BM1370's own 1250 mV policy
-    // ceiling, so a well cooled board can be tuned past 1.2 V. This is
-    // also the voltage the tuner opens the cores at, at the lowest clock,
-    // and the TPS53647 VOUT_MAX, so the regulator still enforces it.
+    // SerpentX: raised from 1200 mV to 1250 mV, the per-chip ceiling this
+    // firmware sets for the BM1370 (`max_chip_voltage`), so a well cooled
+    // board can be tuned past 1.2 V. It is a firmware limit, not a
+    // datasheet figure. This is also the voltage the tuner opens the cores
+    // at, at the lowest clock, and the TPS53647 VOUT_MAX, so the regulator
+    // still enforces it.
     max_psu_voltage: Voltage::from_mv(1250),
     defaults: HashboardDefaults {
         frequency: Frequency::from_mhz(600),

@@ -68,3 +68,13 @@ fn every_machine_has_a_threshold_for_each_kind_it_reads() {
         FORGE_AXE_PSU,
     )));
 }
+
+/// The regulator ceiling is the board cap, so `VOUT_MAX` and the tuner agree.
+#[test]
+fn forge_axe_regulator_ceiling_matches_the_board() {
+    assert_eq!(
+        FORGE_AXE_TPS.voltage_max,
+        ubos_asic::FORGE_AXE_HASHBOARD.max_rail_voltage()
+    );
+    assert_eq!(FORGE_AXE_TPS.voltage_max.mv(), 1250);
+}

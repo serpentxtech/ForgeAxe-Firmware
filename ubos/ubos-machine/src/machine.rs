@@ -175,7 +175,7 @@ const _: () = assert!(
     "the Hashnode has more chains than MAX_CHAINS"
 );
 
-/// TPS53647 configuration for the Forge Axe 1.2 V rail. The `PMBus`
+/// TPS53647 configuration for the Forge Axe core rail. The `PMBus`
 /// address is the ADDR-TRISE strap candidate, pending hardware
 /// confirmation.
 const FORGE_AXE_TPS: Tps53647Config = Tps53647Config {

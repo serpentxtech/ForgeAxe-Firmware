@@ -7,8 +7,8 @@ It is distributed under the same licence, the GNU General Public License
 version 3 or later; see `COPYING`. Every Braiins copyright notice is kept.
 Files added here carry a SerpentX copyright notice under the same licence.
 
-The changes were made in December 2026. All three keep the main configuration
-record in the upstream schema. Their settings sit under storage keys of their
+The changes were made in December 2026. The first three keep the main
+configuration record in the upstream schema. Their settings sit under storage keys of their
 own (0x40 and 0x42), so stock firmware can be flashed back over the web
 UI or USB without losing pools, tuning or network settings. Stock firmware
 ignores those keys, and so does its factory reset: a stock factory reset
@@ -47,17 +47,31 @@ This build's own factory reset clears them.
    - Code: `ubos/ubos-config/src/error_guard.rs`, `ubos/ubos-api/src/error_rate.rs`,
      `/api/error-guard`.
 
-Per-chip clock trims were tried and removed before release. The four chips
-of this board are four voltage domains in series on one rail, so they share
-one current. A chip clocked below the others draws less current at the same
-voltage, so the voltage across its domain rises until the currents match,
-while the other three domains lose voltage. A trimmed chip would run hotter,
-not cooler, and its neighbours would make more errors.
+4. **Voltage cap raised to 1250 mV.** The board capped the core rail at
+   1200 mV. The cap is now 1250 mV, the per-chip ceiling this firmware sets
+   for the BM1370. That is a firmware limit, not a datasheet figure. With
+   good cooling the chips run cold enough that 1200 mV limited the clock
+   before heat did. The TPS53647 VOUT_MAX follows the same value, so the
+   regulator still enforces the cap. The tuner also opens the cores at this
+   voltage on boot, at the lowest clock, before it ramps to the saved
+   setting.
+   - Code: `ubos/ubos-asic/src/board.rs` (`FORGE_AXE_HASHBOARD`).
+   - The firmware does not act on the PSU (regulator) temperature. Only the
+     TPS53647's own 115 C over-temperature fault guards it. Watch it when
+     running above 1200 mV.
+
+Per-chip clock trims were tried and removed before release. The reason given
+at the time was that the four chips sit in four series voltage domains. That
+was wrong: the board is one parallel domain (`num_voltage_domains: 1`), so
+all four chips see the same voltage and a trim does not move voltage between
+them. Trims may come back in a later version.
 
 Modified upstream files: `README.md`, `Cargo.lock`, `firmware/forge-axe/Cargo.toml`,
 `firmware/forge-axe/src/main.rs`, `firmware/forge-axe/src/rgb.rs`,
 `nix/checks.nix` (adds the `ubos-led` host test row),
-`ubos/ubos-api/openapi.json`, `ubos/ubos-api/src/{lib,rest,system}.rs`,
+`ubos/ubos-api/openapi.json`, `ubos/ubos-asic/src/board.rs`,
+`ubos/ubos-asic/src/tests/board.rs`, `ubos/ubos-machine/src/machine.rs`,
+`ubos/ubos-machine/src/tests/machine.rs`, `ubos/ubos-psu/src/tests/tps53647.rs`, `ubos/ubos-api/src/{lib,rest,system}.rs`,
 `ubos/ubos-api/src/schema/{info,system_info}.rs`,
 `ubos/ubos-api/src/tests/{openapi,rest,system}.rs`,
 `ubos/ubos-config/src/{lib,message,preview}.rs`, `ubos/ubos-led/src/lib.rs`,
@@ -79,3 +93,7 @@ Upload the official `forge-axe-v20261130` image under
 Configuration > System > Firmware, or hold BOOT, tap RESET and copy the
 official `.uf2` to the drive that appears. The RP2350 boot ROM cannot be
 overwritten, so the USB path always works.
+
+Stock firmware caps the rail at 1200 mV. A saved voltage above that is
+clamped to 1200 mV on stock, so set the clock to one that is stable at
+1200 mV before going back.

@@ -31,6 +31,9 @@ fn vid_codec_round_trips_the_vr120_table() {
     assert_eq!(encode_vid(Voltage::from_mv(250)), 0x01);
     assert_eq!(encode_vid(Voltage::from_mv(1200)), 0xBF);
     assert_eq!(encode_vid(Voltage::from_mv(1520)), 0xFF);
+    // The Forge Axe ceiling.
+    assert_eq!(encode_vid(Voltage::from_mv(1250)), 0xC9);
+    assert_eq!(Voltage::from(RawVid(0xC9)), Voltage::from_mv(1250));
     assert_eq!(Voltage::from(RawVid(0x01)), Voltage::from_mv(250));
     assert_eq!(Voltage::from(RawVid(0xBF)), Voltage::from_mv(1200));
     assert_eq!(Voltage::from(RawVid(0xFF)), Voltage::from_mv(1520));

@@ -28,6 +28,19 @@ fn bmm101_max_rail_voltage_clamps_to_psu_ceiling() {
     assert_eq!(BMM101_HASHBOARD.max_rail_voltage(), Voltage::from_mv(1675));
 }
 
+/// The Forge Axe is one parallel domain, so its rail ceiling is the
+/// BM1370 per-chip ceiling, and the board cap matches it. A change to
+/// either one shows up here before it reaches the regulator.
+#[test]
+fn forge_axe_rail_ceiling_is_1250_mv() {
+    assert_eq!(FORGE_AXE_HASHBOARD.num_voltage_domains, 1);
+    assert_eq!(FORGE_AXE_HASHBOARD.max_psu_voltage, Voltage::from_mv(1250));
+    assert_eq!(
+        FORGE_AXE_HASHBOARD.max_rail_voltage(),
+        Voltage::from_mv(1250)
+    );
+}
+
 /// The tuners and the input power of the boards that carry the BMM101.
 const TUNERS: &[TunerInfo] = &[
     TunerInfo::Fixed { name: "Fixed" },
