@@ -257,9 +257,11 @@ pub const FORGE_AXE_HASHBOARD: HashboardDescriptor = HashboardDescriptor {
     chip: &BM1370.chip,
     num_voltage_domains: 1,
     num_chips: 4,
-    // Caps max_rail_voltage below the chip's 1250 mV policy ceiling;
-    // the tuner opens the cores at this 1.2 V rail.
-    max_psu_voltage: Voltage::from_mv(1200),
+    // SerpentX: raised from 1200 mV to the BM1370's own 1250 mV policy
+    // ceiling, so a well cooled board can be tuned past 1.2 V. This is
+    // also the voltage the tuner opens the cores at, at the lowest clock,
+    // and the TPS53647 VOUT_MAX, so the regulator still enforces it.
+    max_psu_voltage: Voltage::from_mv(1250),
     defaults: HashboardDefaults {
         frequency: Frequency::from_mhz(600),
         voltage: Voltage::from_mv(1150),
