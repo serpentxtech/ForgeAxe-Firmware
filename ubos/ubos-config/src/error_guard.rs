@@ -40,6 +40,9 @@ use crate::storage::{LoadError, Storage};
 /// The storage key of the guard record, next to the chip trim key.
 pub const ERROR_GUARD_KEY: u8 = 0x42;
 
+/// The storage key of the guard's own record of where it stepped from.
+pub const GUARD_BASELINE_KEY: u8 = 0x43;
+
 /// Lowest and highest error limit, in tenths of a percent.
 pub const LIMIT_RANGE_TENTHS: core::ops::RangeInclusive<u16> = 10..=500;
 
@@ -195,6 +198,111 @@ pub(crate) async fn store<S: Storage>(guard: &ErrorGuard, storage: &mut S) -> bo
         .is_ok()
 }
 
+/// Where the guard has moved a fixed tuning: the value the operator saved
+/// and the value the guard last set. Kept in storage, so a reboot does not
+/// take the guard's lowered clock as the operator's. Zero in both is no
+/// record.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    postcard_schema::Schema,
+)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct GuardBaseline {
+    /// The frequency the operator saved, in kHz.
+    pub operator_khz: u32,
+    /// The frequency the guard last set, in kHz.
+    pub set_khz: u32,
+}
+
+impl GuardBaseline {
+    /// The hash of the record's schema.
+    pub const SCHEMA_HASH: [u8; 8] = postcard_schema::key::hash::fnv1a64::hash_ty_path::<Self>(
+        "ubos_config::error_guard::GuardBaseline",
+    );
+
+    /// The record after a guard step from `from_khz` to `to_khz`. A step
+    /// from the value the guard last set keeps the operator's value; any
+    /// other step starts from the operator's value `from_khz`.
+    #[must_use]
+    pub const fn after_step(self, from_khz: u32, to_khz: u32) -> Self {
+        let operator_khz = if self.set_khz == from_khz && self.operator_khz != 0 {
+            self.operator_khz
+        } else {
+            from_khz
+        };
+        Self {
+            operator_khz,
+            set_khz: to_khz,
+        }
+    }
+
+    /// The operator's value and the guard's last value, or `None` for no
+    /// record.
+    #[must_use]
+    pub const fn get(self) -> Option<(u32, u32)> {
+        if self.operator_khz == 0 {
+            None
+        } else {
+            Some((self.operator_khz, self.set_khz))
+        }
+    }
+}
+
+static BASELINE: Mutex<CriticalSectionRawMutex, Cell<GuardBaseline>> =
+    Mutex::new(Cell::new(GuardBaseline {
+        operator_khz: 0,
+        set_khz: 0,
+    }));
+
+/// The guard's stored record of where it stepped from.
+#[must_use]
+pub fn baseline() -> GuardBaseline {
+    BASELINE.lock(Cell::get)
+}
+
+/// Read the stored baseline, or none when it is missing or does not decode.
+pub(crate) async fn load_baseline<S: Storage>(storage: &mut S) -> GuardBaseline {
+    let mut buffer = [0u8; ERROR_GUARD_BUFFER_SIZE];
+    let Ok(Some(record)) = storage.load(GUARD_BASELINE_KEY, &mut buffer).await else {
+        return GuardBaseline::default();
+    };
+    let Some((hash, payload)) = record.split_first_chunk::<8>() else {
+        return GuardBaseline::default();
+    };
+    if *hash != GuardBaseline::SCHEMA_HASH {
+        return GuardBaseline::default();
+    }
+    postcard::from_bytes(payload).unwrap_or_default()
+}
+
+/// Put `baseline` in force and write it. Returns `false` when the store
+/// refused it; it is in force either way.
+pub(crate) async fn store_baseline<S: Storage>(baseline: GuardBaseline, storage: &mut S) -> bool {
+    BASELINE.lock(|cell| cell.set(baseline));
+    let mut buffer = [0u8; ERROR_GUARD_BUFFER_SIZE];
+    let Ok(length) =
+        crate::storage::encode_record(GuardBaseline::SCHEMA_HASH, &baseline, &mut buffer)
+    else {
+        return false;
+    };
+    storage
+        .store(GUARD_BASELINE_KEY, &buffer[..length])
+        .await
+        .is_ok()
+}
+
+/// Put a loaded `baseline` in force.
+pub(crate) fn publish_baseline(baseline: GuardBaseline) {
+    BASELINE.lock(|cell| cell.set(baseline));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +358,20 @@ mod tests {
         ] {
             assert!(bad.validate().is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_baseline_keeps_the_operators_value_across_steps() {
+        let none = GuardBaseline::default();
+        assert_eq!(none.get(), None);
+        let first = none.after_step(925_000, 900_000);
+        assert_eq!(first.get(), Some((925_000, 900_000)));
+        let second = first.after_step(900_000, 875_000);
+        assert_eq!(second.get(), Some((925_000, 875_000)));
+        // The operator saved 850 MHz meanwhile: a step from there starts
+        // a new baseline.
+        let third = second.after_step(850_000, 825_000);
+        assert_eq!(third.get(), Some((850_000, 825_000)));
     }
 
     #[test]

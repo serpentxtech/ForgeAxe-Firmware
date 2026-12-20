@@ -310,6 +310,12 @@ impl GuardState {
         self.raised = false;
     }
 
+    /// When the guard last judged a window.
+    #[must_use]
+    pub const fn judged_at_ms(&self) -> Option<u64> {
+        self.judged_at_ms
+    }
+
     /// Clean windows needed before the next step up.
     #[must_use]
     pub const fn recover_windows(&self) -> u8 {
@@ -410,25 +416,28 @@ pub fn raise_target(
     (next > saved_khz).then_some(next)
 }
 
-/// The operator's value and the last value the guard set, kept in memory
-/// for one boot. A saved clock that is not the one the guard set is the
-/// operator's.
+/// The operator's value, as the guard last read it. The config task keeps
+/// the record of where the guard stepped from in storage, so a reboot does
+/// not take a lowered clock as the operator's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Baseline {
     baseline_khz: Option<u32>,
-    last_set_khz: Option<u32>,
 }
 
 impl Baseline {
-    /// Take `saved_khz` as the operator's value unless the guard set it.
-    /// Returns `true` when the operator's value changed.
-    pub fn sync(&mut self, saved_khz: u32) -> bool {
-        if self.baseline_khz.is_some() && self.last_set_khz == Some(saved_khz) {
-            return false;
-        }
-        let changed = self.baseline_khz != Some(saved_khz);
-        self.baseline_khz = Some(saved_khz);
-        self.last_set_khz = None;
+    /// Take the operator's value for a fixed tuning saved at `saved_khz`,
+    /// given the `stored` record of the guard's last step: the record's
+    /// value when the saved clock is the one the guard set, else
+    /// `saved_khz`. Returns `true` when the operator's value changed.
+    pub fn sync(&mut self, saved_khz: u32, stored: ubos_config::GuardBaseline) -> bool {
+        let operator_khz = match stored.get() {
+            Some((operator_khz, set_khz)) if set_khz == saved_khz => operator_khz,
+            _ => saved_khz,
+        };
+        let changed = self
+            .baseline_khz
+            .is_some_and(|before| before != operator_khz);
+        self.baseline_khz = Some(operator_khz);
         changed
     }
 
@@ -436,11 +445,6 @@ impl Baseline {
     #[must_use]
     pub const fn baseline_khz(&self) -> Option<u32> {
         self.baseline_khz
-    }
-
-    /// The guard set the saved clock to `khz`.
-    pub const fn set_by_guard(&mut self, khz: u32) {
-        self.last_set_khz = Some(khz);
     }
 }
 
@@ -502,8 +506,11 @@ pub async fn run_error_rate(
             state.reset();
         }
         if let Some(rate) = rate {
+            let judged_before = state.judged_at_ms();
             let verdict = state.judge(&config.error_guard(), &rate, now_ms);
-            if verdict != Verdict::Fault {
+            // Only a judged window that is not a fault ends the episode;
+            // the samples between judged windows answer `Hold` unjudged.
+            if verdict != Verdict::Fault && state.judged_at_ms() != judged_before {
                 fault_logged = false;
             }
             let stepped = match verdict {
@@ -557,7 +564,10 @@ impl Step<'_> {
             return false;
         };
         let saved_khz = target.frequency.khz();
-        if self.baseline.sync(saved_khz) {
+        if self
+            .baseline
+            .sync(saved_khz, ubos_config::error_guard::baseline())
+        {
             self.state.operator_changed();
         }
         let baseline_khz = self.baseline.baseline_khz().unwrap_or(saved_khz);
@@ -589,10 +599,11 @@ impl Step<'_> {
                 to: Frequency::from_khz(to_khz),
             })
             .await;
+        // The config task records the step itself, so one it applies
+        // after the wait is still read as the guard's at the next window.
         if !self.published(to_khz).await {
             return false;
         }
-        self.baseline.set_by_guard(to_khz);
         if verdict == Verdict::Raise {
             crate::events::error_guard_raised(tenths(rate), saved_khz / 1000, to_khz / 1000);
         } else {
@@ -882,13 +893,20 @@ mod tests {
     #[test]
     fn the_baseline_follows_the_operator_not_the_guard() {
         let mut baseline = Baseline::default();
-        assert!(baseline.sync(925_000));
-        baseline.set_by_guard(900_000);
-        assert!(!baseline.sync(900_000), "the guard's own value");
+        let none = ubos_config::GuardBaseline::default();
+        assert!(!baseline.sync(925_000, none));
         assert_eq!(baseline.baseline_khz(), Some(925_000));
-        assert!(baseline.sync(850_000), "the operator saved 850 MHz");
+        // The guard stepped to 900 MHz and the record says so, also after
+        // a reboot.
+        let stepped = none.after_step(925_000, 900_000);
+        assert!(!baseline.sync(900_000, stepped), "the guard's own value");
+        assert_eq!(baseline.baseline_khz(), Some(925_000));
+        let mut rebooted = Baseline::default();
+        assert!(!rebooted.sync(900_000, stepped));
+        assert_eq!(rebooted.baseline_khz(), Some(925_000));
+        // The operator saved 850 MHz.
+        assert!(baseline.sync(850_000, stepped));
         assert_eq!(baseline.baseline_khz(), Some(850_000));
-        assert!(!baseline.sync(850_000));
     }
 
     #[test]

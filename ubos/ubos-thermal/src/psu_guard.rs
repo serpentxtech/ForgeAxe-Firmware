@@ -49,8 +49,14 @@ pub struct PsuGuard {
 /// full, so it does not flap at the limit.
 pub const FAN_FULL_HYSTERESIS: Temperature = Temperature::from_celsius(5);
 
-/// A regulator reading older than this is not trusted.
-pub const READING_MAX_AGE_MS: u64 = 30_000;
+/// A regulator reading older than this is not trusted: three of the longest
+/// sample interval the thermal settings allow, so a slow interval does not
+/// read as a dead sensor.
+pub const READING_MAX_AGE_MS: u64 = 180_000;
+
+/// Readings in a row at or above `halt` that halt mining, so one bad read
+/// does not cost a rail cycle.
+pub const HOT_READINGS_TO_HALT: u8 = 2;
 
 /// How long a fault holds mining halted before the rail is tried again.
 pub const FAULT_HOLD_MS: u64 = 60_000;
@@ -119,6 +125,8 @@ pub(crate) struct PsuTrip {
     last: Option<(Temperature, u64)>,
     /// A reading reached `halt`, and none since was at or below `resume`.
     hot: bool,
+    /// Readings in a row at or above `halt`.
+    over: u8,
     /// A fault holds the flag until this time.
     fault_until_ms: Option<u64>,
     /// Too many faults: the flag stays for the operator.
@@ -134,13 +142,15 @@ impl PsuTrip {
     pub(crate) const NEW: Self = Self {
         last: None,
         hot: false,
+        over: 0,
         fault_until_ms: None,
         locked: false,
         faults_seen: 0,
         recent: [None; FAULTS_TO_LOCK],
     };
 
-    /// Take a regulator reading. Returns `true` when it reached `halt`.
+    /// Take a regulator reading. Returns `true` when it is the
+    /// [`HOT_READINGS_TO_HALT`]th in a row at or above `halt`.
     pub(crate) fn on_reading(
         &mut self,
         guard: Option<PsuGuard>,
@@ -148,11 +158,16 @@ impl PsuTrip {
         now_ms: u64,
     ) -> bool {
         self.last = Some((value, now_ms));
-        if guard.is_some_and(|guard| value >= guard.halt) {
-            self.hot = true;
-            return true;
+        if guard.is_none_or(|guard| value < guard.halt) {
+            self.over = 0;
+            return false;
         }
-        false
+        self.over = self.over.saturating_add(1);
+        if self.over < HOT_READINGS_TO_HALT {
+            return false;
+        }
+        self.hot = true;
+        true
     }
 
     /// Take the supply's fault count. Returns `true` when it rose, which
@@ -215,14 +230,16 @@ impl PsuTrip {
     }
 
     /// The operator cleared the flag: forget the faults. A regulator that
-    /// is still at `halt` keeps its heat trip.
+    /// is still at `halt`, or that has no fresh reading to show it cooled,
+    /// keeps its heat trip.
     pub(crate) fn acknowledge(&mut self, guard: Option<PsuGuard>, now_ms: u64) {
         self.locked = false;
         self.fault_until_ms = None;
         self.recent = [None; FAULTS_TO_LOCK];
         let still_hot = match (guard, self.fresh(now_ms)) {
             (Some(guard), Some(reading)) => reading >= guard.halt,
-            _ => false,
+            (Some(_), None) => self.hot,
+            (None, _) => false,
         };
         self.hot = still_hot;
     }
@@ -247,6 +264,8 @@ mod tests {
         let mut trip = PsuTrip::default();
         assert!(!trip.on_reading(Some(GUARD), c(85), 0));
         assert!(!trip.holds(Some(GUARD), 0));
+        assert!(!trip.on_reading(Some(GUARD), c(90), 500), "one hot reading");
+        assert!(!trip.holds(Some(GUARD), 500));
         assert!(trip.on_reading(Some(GUARD), c(90), 1_000));
         assert!(trip.holds(Some(GUARD), 1_000));
         trip.on_reading(Some(GUARD), c(80), 2_000);
@@ -259,11 +278,21 @@ mod tests {
     fn a_stale_reading_never_clears_heat() {
         let mut trip = PsuTrip::default();
         trip.on_reading(Some(GUARD), c(95), 0);
+        trip.on_reading(Some(GUARD), c(95), 500);
         trip.on_reading(Some(GUARD), c(60), 1_000);
         assert!(
             trip.holds(Some(GUARD), 1_000 + READING_MAX_AGE_MS),
             "the cool reading is too old"
         );
+    }
+
+    #[test]
+    fn one_bad_reading_between_good_ones_does_not_halt() {
+        let mut trip = PsuTrip::default();
+        assert!(!trip.on_reading(Some(GUARD), c(127), 0));
+        assert!(!trip.on_reading(Some(GUARD), c(60), 1_000));
+        assert!(!trip.on_reading(Some(GUARD), c(127), 2_000));
+        assert!(!trip.holds(Some(GUARD), 2_000));
     }
 
     #[test]
@@ -309,8 +338,21 @@ mod tests {
     fn acknowledge_keeps_a_regulator_that_is_still_hot() {
         let mut trip = PsuTrip::default();
         trip.on_reading(Some(GUARD), c(92), 0);
+        trip.on_reading(Some(GUARD), c(92), 500);
         trip.acknowledge(Some(GUARD), 1_000);
         assert!(trip.holds(Some(GUARD), 1_000));
+    }
+
+    #[test]
+    fn acknowledge_without_a_fresh_reading_keeps_the_heat_trip() {
+        let mut trip = PsuTrip::default();
+        trip.on_reading(Some(GUARD), c(92), 0);
+        trip.on_reading(Some(GUARD), c(92), 500);
+        let later = 500 + READING_MAX_AGE_MS;
+        trip.acknowledge(Some(GUARD), later);
+        assert!(trip.holds(Some(GUARD), later), "the sensor went quiet");
+        trip.on_reading(Some(GUARD), c(70), later + 1_000);
+        assert!(!trip.holds(Some(GUARD), later + 1_000));
     }
 
     #[test]

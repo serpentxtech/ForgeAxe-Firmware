@@ -146,6 +146,18 @@ impl<S: Storage> Context<'_, S> {
     /// The sender built `new` from the committed configuration, so it
     /// never carries a pending preview into the store.
     async fn update(&mut self, new: Config) {
+        // `SerpentX`: a tuning the operator changed is a new baseline for
+        // the error guard, even one equal to a value the guard set.
+        if new.miner.tuning != self.committed.miner.tuning
+            && crate::error_guard::baseline().get().is_some()
+            && !crate::error_guard::store_baseline(
+                crate::GuardBaseline::default(),
+                &mut self.storage,
+            )
+            .await
+        {
+            warn!("config: error guard baseline clear failed");
+        }
         crate::apply_update(self.runner, &new, &mut self.storage).await;
         self.committed = new;
     }
@@ -223,6 +235,12 @@ impl<S: Storage> Context<'_, S> {
             frequency: to,
             ..target
         });
+        // Recorded before the tuning is published, so the guard reads its
+        // own step as its own once it sees the new frequency.
+        let baseline = crate::error_guard::baseline().after_step(from.khz(), to.khz());
+        if !crate::error_guard::store_baseline(baseline, &mut self.storage).await {
+            warn!("config: error guard baseline store failed");
+        }
         crate::set_tuning(self.runner, &self.committed, &mut self.storage).await;
     }
 

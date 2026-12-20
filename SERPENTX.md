@@ -46,8 +46,9 @@ This build's own factory reset clears them.
    up that has to come back down doubles that wait, up to eight hours. A rate
    of 20 % or more (or twice the limit, if that is higher) is read as a fault,
    such as a chip that stopped answering, and leaves the clock alone with one
-   event-log entry. The operator's value is kept in memory, so a reboot takes
-   the saved value as the new one. Time without pool work is left out of the
+   event-log entry. Where the guard stepped from is kept in its own record
+   (key `0x43`), so a reboot does not take a lowered clock as the operator's
+   value; any tuning change the operator saves clears it. Time without pool work is left out of the
    windows, so a pool outage never counts as error. A step does not reconnect
    the pools, is logged only once the config task has applied it, and never
    changes the voltage or a power tuning.
@@ -69,12 +70,14 @@ This build's own factory reset clears them.
    left the miner at zero hashrate with no recovery. On the Forge Axe, judged
    against the TMP102 beside the TPS53647:
    - from 80 C the fan runs at 100 %, until the reading is back under 75 C;
-   - at 90 C mining halts with the rail off, and resumes by itself once a
-     fresh reading is at or under 75 C;
+   - at 90 C on two readings in a row, mining halts with the rail off, and
+     resumes by itself once a fresh reading is at or under 75 C;
    - a fault the regulator raises (over-current, over-temperature, over- or
      under-voltage) halts mining for 60 s, then the rail comes back through a
-     fresh bring-up, which clears the latched fault. Three faults inside an
-     hour keep it halted until the operator clears the halt.
+     fresh bring-up, which clears the latched fault. A fault still there
+     after the bring-up counts again. Three faults inside an hour keep it
+     halted until the operator clears the halt. The regulator's own
+     over-temperature warning (95 C) counts as a fault.
    The limits are fixed for the board, not stored, so the main record keeps
    the upstream schema.
    - Code: `ubos/ubos-thermal/src/psu_guard.rs`, `ubos/ubos-thermal/src/danger.rs`,

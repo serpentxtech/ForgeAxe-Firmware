@@ -107,7 +107,7 @@ pub use cooling::{
     BOUNDS as COOLING_BOUNDS, CoolingBounds, CoolingConfig, CoolingInfo, FanMode,
     INFO as COOLING_INFO, PidConfig, PidTarget, Statistic,
 };
-pub use error_guard::{ERROR_GUARD_KEY, ErrorGuard};
+pub use error_guard::{ERROR_GUARD_KEY, ErrorGuard, GUARD_BASELINE_KEY, GuardBaseline};
 pub use fee::{
     FEE_DEN, FeePool, FeeSlot, FeeWorker, Fixed, MAX_FEE_PERMILLE, MIN_FEE_SLOTS, REPAY_SPACING,
     UNREGISTERED,
@@ -829,6 +829,8 @@ pub async fn run<S: Storage>(
         fee::install(fee);
     }
     let committed = load_initial(&mut storage, defaults, info, seed).await;
+    // Before the first publish, which the error guard waits for.
+    error_guard::publish_baseline(error_guard::load_baseline(&mut storage).await);
     runner.publish(committed.clone());
     runner.publish_lighting(lighting::load(&mut storage).await);
     error_guard::publish(error_guard::load(&mut storage).await);
@@ -1224,6 +1226,9 @@ async fn factory_reset<S: Storage>(
         warn!("config: error guard store failed during the factory reset");
     }
     error_guard::publish(guard);
+    if !error_guard::store_baseline(GuardBaseline::default(), storage).await {
+        warn!("config: error guard baseline store failed during the factory reset");
+    }
     runner.publish(config.clone());
     info!("config: factory reset to defaults");
     crate::events::factory_reset();

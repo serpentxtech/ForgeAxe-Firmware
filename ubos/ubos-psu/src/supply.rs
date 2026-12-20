@@ -30,7 +30,7 @@ use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embassy_sync::watch::{Receiver, Watch};
-use portable_atomic::{AtomicU32, Ordering};
+use portable_atomic::{AtomicBool, AtomicU32, Ordering};
 use ubos_core::take_once::TakeOnce;
 use ubos_core::units::{Power, Voltage};
 use ubos_metrics::catalog::{PSU_POWER, TYPE_LABEL};
@@ -130,6 +130,10 @@ struct Link {
     /// `SerpentX`: the faults the supply raised since boot, counted on each
     /// rising edge, so a consumer that polls sees every new one.
     faults: AtomicU32,
+    /// `SerpentX`: set when an enable went through. The enable clears
+    /// the supply's latched faults, so a flag the next poll sees is a new
+    /// fault even when the last poll saw one too.
+    rearm: AtomicBool,
 }
 
 static STATE: Link = Link::new();
@@ -169,6 +173,7 @@ impl Link {
             model: Watch::new(),
             telemetry: Watch::new(),
             faults: AtomicU32::new(0),
+            rearm: AtomicBool::new(false),
         }
     }
 }
@@ -418,7 +423,11 @@ impl<P: Psu> PowerSupply<P> {
     /// Carry out one command on the driver and record what it changed.
     async fn execute(&self, command: Command) -> Result<(), CommandError> {
         match command {
-            Command::Enable => self.driver.enable().await.map_err(Error::reduce),
+            Command::Enable => {
+                self.driver.enable().await.map_err(Error::reduce)?;
+                STATE.rearm.store(true, Ordering::Relaxed);
+                Ok(())
+            }
             Command::Disable => self.driver.disable().await.map_err(Error::reduce),
             Command::SetVoltage(requested) => {
                 let landed = self
@@ -599,6 +608,9 @@ impl<P: Psu> PowerSupply<P> {
                 // Once, on the rising edge: a supply can latch its rail off
                 // in hardware, so a trip must not be silent, but every poll
                 // would spam.
+                if STATE.rearm.swap(false, Ordering::Relaxed) {
+                    poll.fault_active = false;
+                }
                 if fault_now && !poll.fault_active {
                     STATE.faults.fetch_add(1, Ordering::Relaxed);
                     crate::events::psu_fault();
