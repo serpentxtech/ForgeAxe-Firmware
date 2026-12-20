@@ -183,6 +183,7 @@ impl RestApiService {
         let chain_readings = self.thermal.chains();
         let fan = self.cooling.current();
         let psu_reading = self.psu.current();
+        let telemetry = self.psu.telemetry();
         let (paused, pause_reason) = pause_state(
             self.thermal.is_dangerous(),
             self.mining.temperature_unreadable(),
@@ -216,6 +217,16 @@ impl RestApiService {
                 .map_or_else(Voltage::default, |r| r.output_voltage_measured),
             psu_fault: psu_reading.is_some_and(|r| r.sensor_fault),
             psu_temp_c: self.thermal.psu().map(Temperature::celsius_i32),
+            psu_input_mv: telemetry.and_then(|t| t.input_voltage).map(Voltage::mv),
+            psu_input_ma: telemetry
+                .and_then(|t| t.input_current)
+                .map(ubos_core::units::Current::ma),
+            psu_output_ma: telemetry
+                .and_then(|t| t.output_current)
+                .map(ubos_core::units::Current::ma),
+            vrm_temp_c: telemetry
+                .and_then(|t| t.temperature)
+                .map(Temperature::celsius_i32),
             pool_stats: (0..ubos_config::POOL_SLOTS)
                 .map(|slot| {
                     self.stratum

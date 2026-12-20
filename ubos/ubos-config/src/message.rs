@@ -55,11 +55,11 @@ pub enum Message {
     /// Store and put in force the error guard settings. The sender has
     /// validated them.
     SetErrorGuard(ErrorGuard),
-    /// The error guard's step: lower a fixed tuning from `from` to `to`,
-    /// persist and publish it without reconnecting the pools. Applied
-    /// only while the committed tuning is fixed at `from`, so a change the
-    /// operator made meanwhile wins.
-    LowerFixedFrequency {
+    /// The error guard's step: move a fixed tuning from `from` to `to`,
+    /// down or back up, persist and publish it without reconnecting the
+    /// pools. Applied only while the committed tuning is fixed at `from`,
+    /// so a change the operator made meanwhile wins.
+    GuardFixedFrequency {
         from: ubos_core::units::Frequency,
         to: ubos_core::units::Frequency,
     },

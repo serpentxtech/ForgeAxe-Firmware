@@ -33,6 +33,7 @@ use ubos_temperature::{Reading, TempSource};
 
 use crate::Source;
 use crate::WATCH_CAPACITY;
+use crate::psu_guard::{PsuTrip, psu_guard};
 use crate::temps::Temperatures;
 
 /// The watch that the flag is published into.
@@ -85,6 +86,11 @@ impl Tripped {
         }
     }
 
+    /// `SerpentX`: whether a chip or hashboard reading set the flag.
+    const fn any(&self) -> bool {
+        self.chip || self.hashboard
+    }
+
     /// Whether every kind that set the flag has a reading inside its
     /// window.
     fn is_read(&self, temperatures: &Temperatures) -> bool {
@@ -107,6 +113,8 @@ pub(crate) struct Danger {
     /// of one chip goes into no filter, so the filters of that tick can
     /// read cool while the machine is hot.
     exceeded: bool,
+    /// `SerpentX`: what holds the flag for the regulator.
+    psu: PsuTrip,
 }
 
 impl Danger {
@@ -120,6 +128,7 @@ impl Danger {
             limits,
             tripped: Tripped::NONE,
             exceeded: false,
+            psu: PsuTrip::NEW,
         }
     }
 
@@ -146,6 +155,25 @@ impl Danger {
     pub(crate) fn on_reading(&mut self, reading: Reading) {
         if let Some(kind) = kind_of(reading.source) {
             self.on_value(kind, reading.value);
+        }
+        if reading.source == TempSource::Psu
+            && self.psu.on_reading(psu_guard(), reading.value, now_ms())
+        {
+            error!("thermal: regulator at {} °C", reading.value);
+            self.trip(reading.value);
+        }
+    }
+
+    /// `SerpentX`: take the supply's fault count, and halt mining on a new
+    /// fault. The halt cuts the rail, and the bring-up after it clears the
+    /// fault the regulator latched.
+    pub(crate) fn on_psu_faults(&mut self, count: u32) {
+        if !self.psu.on_faults(psu_guard(), count, now_ms()) {
+            return;
+        }
+        error!("thermal: regulator fault, mining halted");
+        if !self.is_set {
+            self.set(true);
         }
     }
 
@@ -191,7 +219,21 @@ impl Danger {
     /// clears nothing.
     pub(crate) fn on_tick(&mut self, temperatures: &Temperatures, cooldown: Temperature) {
         let exceeded = core::mem::take(&mut self.exceeded);
-        if exceeded || !self.is_set || !self.tripped.is_read(temperatures) {
+        // SerpentX: the regulator releases what has expired on every tick.
+        let psu_holds = self.psu.holds(psu_guard(), now_ms());
+        if exceeded || !self.is_set || psu_holds {
+            return;
+        }
+        if !self.tripped.any() {
+            // Only the regulator set the flag, and it lets go.
+            info!("thermal: regulator clear, mining resumes");
+            if let Some(reading) = self.psu.fresh(now_ms()) {
+                crate::events::temperature_cooled(reading);
+            }
+            self.set(false);
+            return;
+        }
+        if !self.tripped.is_read(temperatures) {
             return;
         }
         if let Some(hottest) = self
@@ -212,8 +254,18 @@ impl Danger {
         if !self.is_set || self.exceeded {
             return;
         }
+        // SerpentX: a regulator still at its halt limit keeps the flag.
+        self.psu.acknowledge(psu_guard(), now_ms());
+        if self.psu.holds(psu_guard(), now_ms()) {
+            return;
+        }
         info!("thermal: the operator cleared the dangerous temperature");
         self.tripped = Tripped::NONE;
         self.set(false);
     }
+}
+
+/// The clock the regulator guard reads.
+fn now_ms() -> u64 {
+    embassy_time::Instant::now().as_millis()
 }

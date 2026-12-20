@@ -19,6 +19,7 @@ defmt   = [
     "ubos-logging/defmt",
     "ubos-machine/defmt",
     "ubos-metrics/defmt",
+    "ubos-psu/defmt",
     "ubos-temperature/defmt",
 ]
 # Lets the tests of a consumer publish on the watches as the thermal task
@@ -37,6 +38,8 @@ ubos-core          = { workspace = true }
 ubos-events        = { workspace = true, default-features = false }
 ubos-machine       = { workspace = true }
 ubos-metrics       = { workspace = true, default-features = false }
+# SerpentX: the regulator guard reads the supply's fault count.
+ubos-psu           = { workspace = true }
 ubos-temperature   = { workspace = true, default-features = false }
 ubos-logging       = { workspace = true }
 

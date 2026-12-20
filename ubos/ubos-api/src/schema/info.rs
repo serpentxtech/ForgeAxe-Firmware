@@ -83,6 +83,19 @@ pub struct ApiInfo {
     /// The supply's own temperature in whole degrees Celsius, or `null`
     /// on a board without that sensor.
     pub psu_temp_c: Option<i32>,
+    /// `SerpentX`: voltage at the supply's input in millivolts, or `null`
+    /// when the supply does not read it. Under load it falls by the loss in
+    /// the input connector.
+    pub psu_input_mv: Option<u32>,
+    /// `SerpentX`: current drawn at the supply's input in milliamperes, or
+    /// `null` when the supply does not read it.
+    pub psu_input_ma: Option<u32>,
+    /// `SerpentX`: current on the output rail in milliamperes, or `null`
+    /// when the supply does not read it.
+    pub psu_output_ma: Option<u32>,
+    /// `SerpentX`: the regulator controller's own temperature in whole
+    /// degrees Celsius, or `null` when the supply does not read it.
+    pub vrm_temp_c: Option<i32>,
     /// The share counters of each pool slot since boot, by slot.
     #[cfg_attr(feature = "schema", schemars(with = "&[ApiPoolStats]"))]
     pub pool_stats: Vec<ApiPoolStats, POOL_SLOTS>,

@@ -204,9 +204,9 @@ impl<S: Storage> Context<'_, S> {
         info!("config: error guard updated");
     }
 
-    /// Lower the committed fixed tuning from `from` to `to`, when it still
-    /// holds `from`; see [`Message::LowerFixedFrequency`].
-    async fn lower_fixed_frequency(
+    /// Move the committed fixed tuning from `from` to `to`, when it still
+    /// holds `from`; see [`Message::GuardFixedFrequency`].
+    async fn guard_fixed_frequency(
         &mut self,
         from: ubos_core::units::Frequency,
         to: ubos_core::units::Frequency,
@@ -215,7 +215,7 @@ impl<S: Storage> Context<'_, S> {
             info!("config: guard step dropped, the tuning is no longer fixed");
             return;
         };
-        if target.frequency != from || to >= from {
+        if target.frequency != from || to == from {
             info!("config: guard step dropped, the frequency changed meanwhile");
             return;
         }
@@ -274,8 +274,8 @@ impl<S: Storage> State<Context<'_, S>> for Settled {
             Message::Downgrade(staged) => context.downgrade(staged).await,
             Message::SetLighting(lighting) => context.set_lighting(lighting).await,
             Message::SetErrorGuard(guard) => context.set_error_guard(guard).await,
-            Message::LowerFixedFrequency { from, to } => {
-                context.lower_fixed_frequency(from, to).await;
+            Message::GuardFixedFrequency { from, to } => {
+                context.guard_fixed_frequency(from, to).await;
             }
         }
         SettledNext::Stay(self)
@@ -356,8 +356,8 @@ impl Pending {
                 context.set_error_guard(guard).await;
                 PendingNext::Stay(self)
             }
-            Message::LowerFixedFrequency { from, to } => {
-                context.lower_fixed_frequency(from, to).await;
+            Message::GuardFixedFrequency { from, to } => {
+                context.guard_fixed_frequency(from, to).await;
                 PendingNext::Stay(self)
             }
         }

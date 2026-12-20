@@ -475,6 +475,14 @@ async fn boot(spawner: Spawner) {
         ubos_temperature::SensorArray::new(machine.sensors(), handles.temperature, || {
             I2cDevice::new(bus)
         });
+    // SerpentX: the regulator guard, judged against the TMP102 beside the
+    // TPS53647. It reads about 60 °C at 135 W with a fan on the regulator
+    // and about 72 °C at 110 W without one, so these limits leave room.
+    ubos_thermal::set_psu_guard(ubos_thermal::PsuGuard {
+        fan_full: ubos_core::units::Temperature::from_celsius(80),
+        halt: ubos_core::units::Temperature::from_celsius(90),
+        resume: ubos_core::units::Temperature::from_celsius(75),
+    });
     // Both fan connectors hang off the EMC2302-1 on the same bus.
     let (board_fan, board_tach) =
         emc2302_1::new_with_range(emc2302_1::Range::RpmMin500, || I2cDevice::new(bus)).await;

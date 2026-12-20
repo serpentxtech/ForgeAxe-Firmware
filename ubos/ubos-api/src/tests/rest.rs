@@ -42,7 +42,7 @@ use ubos_mining::stats::ChainPresence;
 
 /// Pinned exactly, so a field addition that still fits the buffer is
 /// noticed here.
-const WORST_CASE_INFO_BODY_LEN: usize = 2695;
+const WORST_CASE_INFO_BODY_LEN: usize = 2796;
 
 /// A `&'static str` of `len` copies of `text`. [`ApiInfo`] takes
 /// `&'static str`, and a leak in a test costs nothing.
@@ -90,6 +90,10 @@ fn api_info_body_fits_in_buffer() {
         psu_voltage_measured: Voltage::from_mv(u32::MAX),
         psu_fault: true,
         psu_temp_c: Some(chain_hottest_c),
+        psu_input_mv: Some(u32::MAX),
+        psu_input_ma: Some(u32::MAX),
+        psu_output_ma: Some(u32::MAX),
+        vrm_temp_c: Some(chain_hottest_c),
         pool_stats: core::iter::repeat_n(
             crate::schema::info::ApiPoolStats {
                 accepted: u64::MAX,
@@ -169,6 +173,10 @@ fn api_info_body_fits_in_buffer() {
          \"psu_voltage_measured_mv\":{max_u32},\
          \"psu_fault\":true,\
          \"psu_temp_c\":{chain_hottest_c},\
+         \"psu_input_mv\":{max_u32},\
+         \"psu_input_ma\":{max_u32},\
+         \"psu_output_ma\":{max_u32},\
+         \"vrm_temp_c\":{chain_hottest_c},\
          \"pool_stats\":[{pool_stats}],\
          \"pools\":{max_u8},\
          \"net_confirm_seconds\":{max_u64},\
@@ -255,6 +263,10 @@ fn api_info_without_ota_leaves_the_key_out() {
         psu_voltage_measured: Voltage::default(),
         psu_fault: false,
         psu_temp_c: None,
+        psu_input_mv: None,
+        psu_input_ma: None,
+        psu_output_ma: None,
+        vrm_temp_c: None,
         pool_stats: heapless::Vec::new(),
         pools: 0,
         net_confirm_seconds: 0,

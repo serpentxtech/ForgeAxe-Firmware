@@ -20,9 +20,12 @@
 //! garbage for part of its work, and the hashrate the dashboard shows
 //! still tracks the clock. The guard reads the error rate over a full
 //! window and, above the limit, lowers the saved frequency of a fixed
-//! tuning by one step, never below the floor. It never raises the
-//! frequency, never touches the voltage or a power tuning, and records
-//! each step in the event log. It is off until the operator turns it on.
+//! tuning by one step, never below the floor and never more than four steps
+//! under the value the operator saved. After a long run of clean windows it
+//! steps back up, never above that value. A rate too high for a clock limit,
+//! as from a chip that stopped answering, is logged and leaves the clock
+//! alone. It never touches the voltage or a power tuning, and records each
+//! step in the event log. It is off until the operator turns it on.
 //!
 //! The settings sit under a key of their own, as the lighting does, so the
 //! main record keeps the schema of the upstream firmware.

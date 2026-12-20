@@ -169,6 +169,10 @@ where
         self.inner.read_secondary_voltage().await
     }
 
+    async fn read_telemetry(&self) -> Option<crate::Telemetry> {
+        self.inner.read_telemetry().await
+    }
+
     fn voltage_source(&self) -> VoltageSource {
         self.inner.voltage_source()
     }

@@ -29,7 +29,7 @@
 //! as [`crate::sic45x`]: see its module doc.
 
 use embedded_hal_async::i2c::{I2c, SevenBitAddress};
-use ubos_core::units::{Power, Temperature, Voltage};
+use ubos_core::units::{Current, Power, Temperature, Voltage};
 
 use crate::Error;
 use crate::pmbus::{decode_status, read_word, write_word};
@@ -49,7 +49,11 @@ pub(crate) const OT_FAULT_LIMIT: u8 = 0x4F;
 pub(crate) const OT_WARN_LIMIT: u8 = 0x51;
 pub(crate) const VIN_OV_FAULT_LIMIT: u8 = 0x55;
 pub(crate) const STATUS_BYTE: u8 = 0x78;
+pub(crate) const READ_VIN: u8 = 0x88;
+pub(crate) const READ_IIN: u8 = 0x89;
 pub(crate) const READ_VOUT: u8 = 0x8B;
+pub(crate) const READ_IOUT: u8 = 0x8C;
+pub(crate) const READ_TEMPERATURE_1: u8 = 0x8D;
 pub(crate) const READ_POUT: u8 = 0x96;
 pub(crate) const READ_PIN: u8 = 0x97;
 pub(crate) const MFR_SPECIFIC_20: u8 = 0xE4;
@@ -376,6 +380,77 @@ where
 {
     let raw = read_word(i2c, config.address, READ_PIN).await?;
     Ok(RawUlinear11(raw).into())
+}
+
+/// Decode a signed `LINEAR11` word (`READ_VIN`, `READ_IIN`, `READ_IOUT`,
+/// `READ_TEMPERATURE_1`) to milli-units: an 11-bit two's-complement
+/// mantissa times two to a 5-bit two's-complement exponent.
+#[must_use]
+pub(crate) const fn decode_linear11_milli(raw: u16) -> i64 {
+    let mantissa_field = (raw & 0x07FF) as i64;
+    let mantissa = if mantissa_field & 0x0400 != 0 {
+        mantissa_field - 0x0800
+    } else {
+        mantissa_field
+    };
+    let exponent_field = (raw >> 11) as i64;
+    let exponent = if exponent_field & 0x10 != 0 {
+        exponent_field - 0x20
+    } else {
+        exponent_field
+    };
+    let milli = mantissa * 1000;
+    if exponent >= 0 {
+        milli << exponent
+    } else {
+        milli >> (-exponent)
+    }
+}
+
+/// A non-negative milli-unit value as `u32`, clamping noise below zero.
+fn non_negative(milli: i64) -> u32 {
+    u32::try_from(milli.max(0)).unwrap_or(u32::MAX)
+}
+
+/// One `LINEAR11` register in milli-units, or `None` when the read fails.
+async fn read_linear11<I, E>(i2c: &mut I, address: SevenBitAddress, register: u8) -> Option<i64>
+where
+    I: I2c<Error = E>,
+    E: embedded_hal_async::i2c::Error,
+{
+    read_word(i2c, address, register)
+        .await
+        .ok()
+        .map(decode_linear11_milli)
+}
+
+/// `SerpentX`: read the input voltage and current, the output current and
+/// the controller temperature. A register the part does not answer reads
+/// `None` and leaves the others.
+pub async fn read_telemetry<I, E>(i2c: &mut I, config: &Tps53647Config) -> crate::Telemetry
+where
+    I: I2c<Error = E>,
+    E: embedded_hal_async::i2c::Error,
+{
+    let address = config.address;
+    let input_voltage = read_linear11(i2c, address, READ_VIN)
+        .await
+        .map(|mv| Voltage::from_mv(non_negative(mv)));
+    let input_current = read_linear11(i2c, address, READ_IIN)
+        .await
+        .map(|ma| Current::from_ma(non_negative(ma)));
+    let output_current = read_linear11(i2c, address, READ_IOUT)
+        .await
+        .map(|ma| Current::from_ma(non_negative(ma)));
+    let temperature = read_linear11(i2c, address, READ_TEMPERATURE_1)
+        .await
+        .map(|mc| Temperature::from_millicelsius(i32::try_from(mc).unwrap_or(i32::MAX)));
+    crate::Telemetry {
+        input_voltage,
+        input_current,
+        output_current,
+        temperature,
+    }
 }
 
 /// Read `STATUS_BYTE` and decode the four shared fault flags.

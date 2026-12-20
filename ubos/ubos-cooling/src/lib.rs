@@ -84,7 +84,7 @@ use ubos_config::Handle as ConfigHandle;
 use ubos_config::{Config, CoolingConfig, FanMode};
 use ubos_config::{PidTarget, Source, Statistic};
 use ubos_core::units::{FanPwm, FanRpm, Temperature};
-use ubos_logging::{error, info};
+use ubos_logging::{error, info, warn};
 use ubos_metrics::catalog::{STAT_LABEL, TYPE_LABEL};
 use ubos_metrics::metric;
 use ubos_metrics::value::Flag;
@@ -567,6 +567,8 @@ where
 
     let mut subscription = thermal_handle.subscribe_pid_temperature();
     let mut ticker = Ticker::every(CONTROL_INTERVAL);
+    // SerpentX: the fan runs at full while the regulator is hot.
+    let mut psu_boost = ubos_thermal::FanBoost::default();
     loop {
         let event = select(subscription.changed(), ticker.next()).await;
 
@@ -586,23 +588,25 @@ where
             Some(Note::Recovered) => info!("cooling: thermal task recovered after stall"),
             None => {}
         }
+        let was_boosted = psu_boost.is_on();
+        let boosted = psu_boost.update(ubos_thermal::psu_guard(), thermal_handle.psu());
+        match (was_boosted, boosted) {
+            (false, true) => warn!("cooling: regulator hot; fan to 100%"),
+            (true, false) => info!("cooling: regulator cooled; fan back to control"),
+            _ => {}
+        }
+        let pwm = if boosted { FanPwm::FULL } else { step.pwm };
         // The fan is commanded first: `read_rpms` can await a transfer
         // that never completes, and the duty must not wait on it.
         // TODO: Is it safe to await this write with no timeout? Currently
         // there is no continuous watchdog.
-        fan.set_pwm(step.pwm).await;
+        fan.set_pwm(pwm).await;
         // Once per control tick, so the edge count has a fixed window;
         // see `TachReader`.
         if let Either::Second(()) = event {
             last_rpms = tach.read_rpms().await;
         }
-        publish_state(
-            runner,
-            step.pwm,
-            cooling.pid_input(),
-            &last_rpms,
-            &tach_labels,
-        );
+        publish_state(runner, pwm, cooling.pid_input(), &last_rpms, &tach_labels);
     }
 }
 

@@ -58,11 +58,13 @@ extern crate std;
 
 pub mod chain;
 pub use chain::{ChainTemperature, PresentChains};
+pub use psu_guard::{FanBoost, PsuGuard, psu_guard, set_psu_guard};
 mod chain_readings;
 mod chip_table;
 mod danger;
 mod filter;
 mod metrics;
+pub mod psu_guard;
 mod stats;
 mod temps;
 
@@ -240,6 +242,9 @@ fn dies_at<const N: usize>(chain: HashboardIndex, now: Instant) -> [Option<Tempe
 /// lands.
 static PSU_MC: portable_atomic::AtomicI32 = portable_atomic::AtomicI32::new(i32::MIN);
 
+/// `SerpentX`: when the last power supply reading landed, in ticks.
+static PSU_AT: portable_atomic::AtomicU64 = portable_atomic::AtomicU64::new(u64::MAX);
+
 /// The operator's acknowledge of the dangerous temperature flag, from
 /// [`Handle::acknowledge`]. The loop takes it at the end of a sample,
 /// after the readings of that sample, so a board that is still hot keeps
@@ -392,11 +397,19 @@ impl Handle {
     }
 
     /// The last reading of the power supply's own sensor, or `None` on a
-    /// board without one and before it reports.
+    /// board without one, before it reports, and (`SerpentX`) once the last
+    /// reading is older than [`psu_guard::READING_MAX_AGE_MS`], so a sensor
+    /// that stops reporting does not hold its last value.
     #[must_use]
     pub fn psu(&self) -> Option<Temperature> {
         let stored = PSU_MC.load(portable_atomic::Ordering::Relaxed);
-        (stored != i32::MIN).then(|| Temperature::from_millicelsius(stored))
+        let at = PSU_AT.load(portable_atomic::Ordering::Relaxed);
+        let fresh = at != u64::MAX
+            && Instant::now()
+                .saturating_duration_since(Instant::from_ticks(at))
+                .as_millis()
+                < psu_guard::READING_MAX_AGE_MS;
+        (stored != i32::MIN && fresh).then(|| Temperature::from_millicelsius(stored))
     }
 
     /// Hand the die temperature that `chip` of `chain` just reported to
@@ -446,6 +459,10 @@ fn take_reading(reading: Reading, temperatures: &mut Temperatures, danger: &mut 
         TempSource::Psu => {
             PSU_MC.store(
                 reading.value.millicelsius(),
+                portable_atomic::Ordering::Relaxed,
+            );
+            PSU_AT.store(
+                Instant::now().as_ticks(),
                 portable_atomic::Ordering::Relaxed,
             );
         }
@@ -501,6 +518,8 @@ pub async fn run(
                 if ACKNOWLEDGE.try_take().is_some() {
                     danger.acknowledge();
                 }
+                // SerpentX: a fault the supply raised halts mining.
+                danger.on_psu_faults(ubos_psu::fault_count());
                 danger.on_tick(&temperatures, config.thermal.cooldown_temp);
                 temperatures.end_sample();
             }

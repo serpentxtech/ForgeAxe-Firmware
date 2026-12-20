@@ -19,7 +19,7 @@
 
 //! The [`Psu`] trait a board's driver implements.
 
-use ubos_core::units::{Power, Voltage};
+use ubos_core::units::{Current, Power, Temperature, Voltage};
 
 use crate::{Error, StatusFlags};
 
@@ -52,6 +52,23 @@ impl VoltageSource {
     }
 }
 
+/// `SerpentX`: readings a supply can take beyond power and the output rail.
+/// Each is `None` when the part does not answer it. The input voltage under
+/// load, against the brick's own voltage, shows the loss in the input
+/// connector.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Telemetry {
+    /// Voltage at the supply's input.
+    pub input_voltage: Option<Voltage>,
+    /// Current drawn at the input.
+    pub input_current: Option<Current>,
+    /// Current delivered on the output rail.
+    pub output_current: Option<Current>,
+    /// The controller's own temperature reading, the one its
+    /// over-temperature fault compares.
+    pub temperature: Option<Temperature>,
+}
+
 /// Async PSU control surface, with one implementation per hardware
 /// platform.
 pub trait Psu {
@@ -76,6 +93,11 @@ pub trait Psu {
     /// board exposes only one source. The reading is published as
     /// [`VoltageSource::Feedback`].
     async fn read_secondary_voltage(&self) -> Option<Result<Voltage, Error<Self::BusError>>> {
+        None
+    }
+    /// `SerpentX`: the extra readings of [`Telemetry`]. `None`, the default,
+    /// for a supply that takes none.
+    async fn read_telemetry(&self) -> Option<Telemetry> {
         None
     }
     /// Where [`read_output_voltage`] reads the rail from.

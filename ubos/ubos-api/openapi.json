@@ -273,6 +273,33 @@
             "description": "`true` when the supply reports a sensor fault.",
             "type": "boolean"
           },
+          "psu_input_ma": {
+            "description": "`SerpentX`: current drawn at the supply's input in milliamperes, or\n`null` when the supply does not read it.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "psu_input_mv": {
+            "description": "`SerpentX`: voltage at the supply's input in millivolts, or `null`\nwhen the supply does not read it. Under load it falls by the loss in\nthe input connector.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "psu_output_ma": {
+            "description": "`SerpentX`: current on the output rail in milliamperes, or `null`\nwhen the supply does not read it.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "psu_temp_c": {
             "description": "The supply's own temperature in whole degrees Celsius, or `null`\non a board without that sensor.",
             "format": "int32",
@@ -307,6 +334,14 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "vrm_temp_c": {
+            "description": "`SerpentX`: the regulator controller's own temperature in whole\ndegrees Celsius, or `null` when the supply does not read it.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -323,6 +358,10 @@
           "psu_voltage_measured_mv",
           "psu_fault",
           "psu_temp_c",
+          "psu_input_mv",
+          "psu_input_ma",
+          "psu_output_ma",
+          "vrm_temp_c",
           "pool_stats",
           "pools",
           "net_confirm_seconds",

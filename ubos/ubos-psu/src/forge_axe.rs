@@ -138,6 +138,12 @@ impl<I: I2c + 'static> Psu for ForgeAxePsu<I> {
         tps53647::read_vout(i2c, &config.tps).await
     }
 
+    async fn read_telemetry(&self) -> Option<crate::Telemetry> {
+        let mut psu = self.shared.acquire().await.ok()?;
+        let (i2c, config) = psu.split();
+        Some(tps53647::read_telemetry(i2c, &config.tps).await)
+    }
+
     fn voltage_source(&self) -> VoltageSource {
         VoltageSource::Psu
     }

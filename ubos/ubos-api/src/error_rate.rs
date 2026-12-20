@@ -221,51 +221,155 @@ pub fn error_rate() -> Option<ErrorRate> {
     WINDOW.lock(|window| window.borrow().rate())
 }
 
+/// Full clean windows in a row before the guard first tries a step back up.
+pub const RECOVER_WINDOWS: u8 = 6;
+
+/// The most clean windows the guard ever waits before a step up. Each step
+/// up that the next windows push back down doubles the wait, up to this.
+pub const MAX_RECOVER_WINDOWS: u8 = 48;
+
+/// The most steps the guard lowers the clock below the operator's value in
+/// one boot. A chip that needs more is not one the guard can fix.
+pub const MAX_DESCENT_STEPS: u32 = 4;
+
+/// The lowest error rate, in thousandths of a percent, that the guard reads
+/// as a fault rather than a clock too high: one chip of four that stopped
+/// answering reads near 25 %. A limit set higher moves it to twice the
+/// limit.
+pub const FAULT_MILLIPERCENT: i32 = 20_000;
+
+/// How long the guard waits for the config task to publish a step.
+const APPLY_POLL: Duration = Duration::from_millis(100);
+
+/// How many times the guard looks for a published step before it gives up.
+const APPLY_POLLS: u32 = 50;
+
+/// What the guard does after a judged window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Nothing.
+    Hold,
+    /// Lower the clock one step.
+    Lower,
+    /// Raise the clock one step, toward the operator's value.
+    Raise,
+    /// The rate is too high to be a clock limit; leave the clock alone.
+    Fault,
+}
+
+/// The error rate at which `guard` reads a fault, in thousandths of a
+/// percent.
+#[must_use]
+pub fn fault_millipercent(guard: &ubos_config::ErrorGuard) -> i32 {
+    FAULT_MILLIPERCENT.max(i32::from(guard.limit_tenths) * 200)
+}
+
 /// What the guard remembers between windows: how many full windows in a
-/// row read over the limit, and when it last judged one, so it judges
-/// windows that do not overlap.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// row read over the limit or clean, when it last judged one, so it judges
+/// windows that do not overlap, and how long it waits before a step up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GuardState {
     strikes: u8,
+    clean: u8,
     judged_at_ms: Option<u64>,
+    /// Clean windows needed before the next step up.
+    recover_windows: u8,
+    /// The last step was up, so a step down after it doubles the wait.
+    raised: bool,
+}
+
+impl Default for GuardState {
+    fn default() -> Self {
+        Self {
+            strikes: 0,
+            clean: 0,
+            judged_at_ms: None,
+            recover_windows: RECOVER_WINDOWS,
+            raised: false,
+        }
+    }
 }
 
 impl GuardState {
-    /// Forget the strikes, for a window that was cleared.
-    pub fn reset(&mut self) {
+    /// Forget the counts, for a window that was cleared. The wait before a
+    /// step up survives, because a step itself clears the window.
+    pub const fn reset(&mut self) {
+        self.strikes = 0;
+        self.clean = 0;
+        self.judged_at_ms = None;
+    }
+
+    /// The operator set a new value: start the wait afresh.
+    pub fn operator_changed(&mut self) {
         *self = Self::default();
     }
 
-    /// Judge `rate` at `now_ms`. Returns `true` when this is the
-    /// [`GUARD_STRIKES`]th full, non-overlapping window in a row over the
-    /// limit, and starts counting again.
+    /// A step up the guard could not take, because the clock is already at
+    /// the operator's value.
+    pub const fn raise_refused(&mut self) {
+        self.raised = false;
+    }
+
+    /// Clean windows needed before the next step up.
+    #[must_use]
+    pub const fn recover_windows(&self) -> u8 {
+        self.recover_windows
+    }
+
+    /// Judge `rate` at `now_ms`. Two full, non-overlapping windows in a row
+    /// over the limit lower the clock; a window at or above
+    /// [`fault_millipercent`] is a fault; [`Self::recover_windows`] clean
+    /// windows in a row, at or under half the limit, raise it.
     pub fn judge(
         &mut self,
         guard: &ubos_config::ErrorGuard,
         rate: &ErrorRate,
         now_ms: u64,
-    ) -> bool {
+    ) -> Verdict {
         if !guard.enabled || rate.window_seconds < GUARD_WINDOW_SECONDS {
-            return false;
+            return Verdict::Hold;
         }
         let window_ms = rate.window_seconds * 1000;
         if self
             .judged_at_ms
             .is_some_and(|at| now_ms.saturating_sub(at) < window_ms)
         {
-            return false;
+            return Verdict::Hold;
         }
         self.judged_at_ms = Some(now_ms);
-        if !guard.over_limit(rate.error_millipercent) {
+        if rate.error_millipercent >= fault_millipercent(guard) {
             self.strikes = 0;
-            return false;
+            self.clean = 0;
+            return Verdict::Fault;
         }
-        self.strikes = self.strikes.saturating_add(1);
-        if self.strikes < GUARD_STRIKES {
-            return false;
+        if guard.over_limit(rate.error_millipercent) {
+            self.clean = 0;
+            self.strikes = self.strikes.saturating_add(1);
+            if self.strikes < GUARD_STRIKES {
+                return Verdict::Hold;
+            }
+            self.strikes = 0;
+            if self.raised {
+                self.recover_windows = self
+                    .recover_windows
+                    .saturating_mul(2)
+                    .min(MAX_RECOVER_WINDOWS);
+            }
+            self.raised = false;
+            return Verdict::Lower;
         }
         self.strikes = 0;
-        true
+        if rate.error_millipercent > i32::from(guard.limit_tenths) * 50 {
+            self.clean = 0;
+            return Verdict::Hold;
+        }
+        self.clean = self.clean.saturating_add(1);
+        if self.clean < self.recover_windows {
+            return Verdict::Hold;
+        }
+        self.clean = 0;
+        self.raised = true;
+        Verdict::Raise
     }
 }
 
@@ -285,10 +389,67 @@ pub fn guard_target(
         .filter(|&next| next >= bounds_min_khz)
 }
 
+/// The lowest clock the guard steps to below `baseline_khz`, the
+/// operator's value: [`MAX_DESCENT_STEPS`] steps under it.
+#[must_use]
+pub fn descent_floor_khz(guard: &ubos_config::ErrorGuard, baseline_khz: u32) -> u32 {
+    baseline_khz.saturating_sub(MAX_DESCENT_STEPS * u32::from(guard.step_mhz) * 1000)
+}
+
+/// The clock one step up from `saved_khz`, never above `baseline_khz`, or
+/// `None` when it is already there.
+#[must_use]
+pub fn raise_target(
+    guard: &ubos_config::ErrorGuard,
+    saved_khz: u32,
+    baseline_khz: u32,
+) -> Option<u32> {
+    let next = saved_khz
+        .saturating_add(u32::from(guard.step_mhz) * 1000)
+        .min(baseline_khz);
+    (next > saved_khz).then_some(next)
+}
+
+/// The operator's value and the last value the guard set, kept in memory
+/// for one boot. A saved clock that is not the one the guard set is the
+/// operator's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Baseline {
+    baseline_khz: Option<u32>,
+    last_set_khz: Option<u32>,
+}
+
+impl Baseline {
+    /// Take `saved_khz` as the operator's value unless the guard set it.
+    /// Returns `true` when the operator's value changed.
+    pub fn sync(&mut self, saved_khz: u32) -> bool {
+        if self.baseline_khz.is_some() && self.last_set_khz == Some(saved_khz) {
+            return false;
+        }
+        let changed = self.baseline_khz != Some(saved_khz);
+        self.baseline_khz = Some(saved_khz);
+        self.last_set_khz = None;
+        changed
+    }
+
+    /// The operator's value, or `None` before the guard has read one.
+    #[must_use]
+    pub const fn baseline_khz(&self) -> Option<u32> {
+        self.baseline_khz
+    }
+
+    /// The guard set the saved clock to `khz`.
+    pub const fn set_by_guard(&mut self, khz: u32) {
+        self.last_set_khz = Some(khz);
+    }
+}
+
 /// Sample the chains for ever. The window holds only time every present
 /// chain had pool work and the miner was running; anything else clears
 /// it. With the error guard on, two full windows in a row over its limit
-/// step a fixed tuning down; see `ubos_config::error_guard`.
+/// step a fixed tuning down, a long run of clean windows steps it back up
+/// toward the operator's value, and a rate too high for a clock limit is
+/// logged and left alone; see `ubos_config::error_guard`.
 pub async fn run_error_rate(
     mining: ubos_mining::Handle,
     config: ubos_config::Handle,
@@ -296,6 +457,8 @@ pub async fn run_error_rate(
 ) -> ! {
     let mut ticker = Ticker::every(SAMPLE_INTERVAL);
     let mut state = GuardState::default();
+    let mut baseline = Baseline::default();
+    let mut fault_logged = false;
     loop {
         let chains = mining.chains();
         let present_count = chains
@@ -333,57 +496,125 @@ pub async fn run_error_rate(
             }
         });
         let (restarted, rate) = rate;
-        // A window that started again is judged afresh: strikes from the
-        // clock before it do not count toward the next step.
+        // A window that started again is judged afresh: counts from the
+        // clock before it do not carry into the next step.
         if restarted {
             state.reset();
         }
-        if let Some(rate) = rate
-            && state.judge(&config.error_guard(), &rate, now_ms)
-            && step_down(config, bounds, &rate, running_khz).await
-        {
-            WINDOW.lock(|window| window.borrow_mut().clear());
-            state.reset();
+        if let Some(rate) = rate {
+            let verdict = state.judge(&config.error_guard(), &rate, now_ms);
+            if verdict != Verdict::Fault {
+                fault_logged = false;
+            }
+            let stepped = match verdict {
+                Verdict::Hold => false,
+                Verdict::Fault => {
+                    if !fault_logged {
+                        fault_logged = true;
+                        crate::events::error_guard_fault(tenths(&rate));
+                    }
+                    false
+                }
+                Verdict::Lower | Verdict::Raise => {
+                    let mut step = Step {
+                        config,
+                        bounds,
+                        state: &mut state,
+                        baseline: &mut baseline,
+                    };
+                    step.take(&rate, running_khz, verdict).await
+                }
+            };
+            if stepped {
+                WINDOW.lock(|window| window.borrow_mut().clear());
+                state.reset();
+            }
         }
         ticker.next().await;
     }
 }
 
-/// Ask the config task to lower a fixed tuning one step, and record it.
-/// Returns `false` when there is nothing to lower.
-async fn step_down(
+/// The error rate of `rate` in tenths of a percent, for the event log.
+fn tenths(rate: &ErrorRate) -> u32 {
+    u32::try_from(rate.error_millipercent / 100).unwrap_or(0)
+}
+
+/// What one step of the guard reads and writes.
+struct Step<'a> {
     config: ubos_config::Handle,
     bounds: &'static ubos_config::MiningBounds,
-    rate: &ErrorRate,
-    running_khz: u32,
-) -> bool {
-    let settings = config.error_guard();
-    let ubos_config::Tuning::Fixed(target) = config.current().await.miner.tuning else {
-        return false;
-    };
-    let saved_khz = target.frequency.khz();
-    let Some(to_khz) = guard_target(
-        &settings,
-        saved_khz,
-        running_khz,
-        bounds.frequency.start().khz(),
-    ) else {
-        return false;
-    };
-    // Applied against the committed config only if it still holds
-    // `from`, so a change the operator made meanwhile wins.
-    config
-        .send(ubos_config::Message::LowerFixedFrequency {
-            from: target.frequency,
-            to: Frequency::from_khz(to_khz),
-        })
-        .await;
-    crate::events::error_guard_lowered(
-        u32::try_from(rate.error_millipercent / 100).unwrap_or(0),
-        saved_khz / 1000,
-        to_khz / 1000,
-    );
-    true
+    state: &'a mut GuardState,
+    baseline: &'a mut Baseline,
+}
+
+impl Step<'_> {
+    /// Ask the config task to move a fixed tuning one step as `verdict`
+    /// says, check that it took, and record it. Returns `true` when the
+    /// clock moved.
+    async fn take(&mut self, rate: &ErrorRate, running_khz: u32, verdict: Verdict) -> bool {
+        let settings = self.config.error_guard();
+        let ubos_config::Tuning::Fixed(target) = self.config.current().await.miner.tuning else {
+            return false;
+        };
+        let saved_khz = target.frequency.khz();
+        if self.baseline.sync(saved_khz) {
+            self.state.operator_changed();
+        }
+        let baseline_khz = self.baseline.baseline_khz().unwrap_or(saved_khz);
+        let to_khz = match verdict {
+            Verdict::Lower => guard_target(
+                &settings,
+                saved_khz,
+                running_khz,
+                self.bounds.frequency.start().khz(),
+            )
+            .filter(|&next| next >= descent_floor_khz(&settings, baseline_khz)),
+            Verdict::Raise => {
+                let next = raise_target(&settings, saved_khz, baseline_khz);
+                if next.is_none() {
+                    self.state.raise_refused();
+                }
+                next
+            }
+            Verdict::Hold | Verdict::Fault => None,
+        };
+        let Some(to_khz) = to_khz else {
+            return false;
+        };
+        // Applied against the committed config only if it still holds
+        // `from`, so a change the operator made meanwhile wins.
+        self.config
+            .send(ubos_config::Message::GuardFixedFrequency {
+                from: target.frequency,
+                to: Frequency::from_khz(to_khz),
+            })
+            .await;
+        if !self.published(to_khz).await {
+            return false;
+        }
+        self.baseline.set_by_guard(to_khz);
+        if verdict == Verdict::Raise {
+            crate::events::error_guard_raised(tenths(rate), saved_khz / 1000, to_khz / 1000);
+        } else {
+            crate::events::error_guard_lowered(tenths(rate), saved_khz / 1000, to_khz / 1000);
+        }
+        true
+    }
+
+    /// Wait for the config task to publish a fixed tuning at `to_khz`. It
+    /// takes the message in turn, so the first look can be too early.
+    async fn published(&self, to_khz: u32) -> bool {
+        for _ in 0..APPLY_POLLS {
+            if matches!(
+                self.config.current().await.miner.tuning,
+                ubos_config::Tuning::Fixed(now) if now.frequency.khz() == to_khz
+            ) {
+                return true;
+            }
+            embassy_time::Timer::after(APPLY_POLL).await;
+        }
+        false
+    }
 }
 
 /// Task shell around [`run_error_rate`].
@@ -522,14 +753,32 @@ mod tests {
     fn the_guard_needs_two_windows_in_a_row() {
         let guard = guard_on();
         let mut state = GuardState::default();
-        assert!(!state.judge(&guard, &full_window(6_000), 600_000));
+        assert_eq!(
+            state.judge(&guard, &full_window(6_000), 600_000),
+            Verdict::Hold
+        );
         // The same window seen 15 s later is not judged again.
-        assert!(!state.judge(&guard, &full_window(6_000), 615_000));
-        assert!(state.judge(&guard, &full_window(6_000), 1_200_000));
-        // A clean window between two bad ones starts the count again.
-        assert!(!state.judge(&guard, &full_window(6_000), 1_800_000));
-        assert!(!state.judge(&guard, &full_window(1_000), 2_400_000));
-        assert!(!state.judge(&guard, &full_window(6_000), 3_000_000));
+        assert_eq!(
+            state.judge(&guard, &full_window(6_000), 615_000),
+            Verdict::Hold
+        );
+        assert_eq!(
+            state.judge(&guard, &full_window(6_000), 1_200_000),
+            Verdict::Lower
+        );
+        // A window between the limit and half of it starts the count again.
+        assert_eq!(
+            state.judge(&guard, &full_window(6_000), 1_800_000),
+            Verdict::Hold
+        );
+        assert_eq!(
+            state.judge(&guard, &full_window(4_000), 2_400_000),
+            Verdict::Hold
+        );
+        assert_eq!(
+            state.judge(&guard, &full_window(6_000), 3_000_000),
+            Verdict::Hold
+        );
     }
 
     #[test]
@@ -540,13 +789,106 @@ mod tests {
         };
         let mut state = GuardState::default();
         for minute in 0..60 {
-            assert!(!state.judge(&guard_on(), &partial, minute * 60_000));
-            assert!(!state.judge(
-                &ubos_config::ErrorGuard::default(),
-                &full_window(50_000),
-                minute * 60_000
-            ));
+            assert_eq!(
+                state.judge(&guard_on(), &partial, minute * 60_000),
+                Verdict::Hold
+            );
+            assert_eq!(
+                state.judge(
+                    &ubos_config::ErrorGuard::default(),
+                    &full_window(50_000),
+                    minute * 60_000
+                ),
+                Verdict::Hold
+            );
         }
+    }
+
+    /// One chip of four that stopped answering reads near 25 %: a fault,
+    /// which never steps the clock.
+    #[test]
+    fn a_hung_chip_is_a_fault_not_a_step() {
+        let guard = guard_on();
+        let mut state = GuardState::default();
+        for window in 1..=10u64 {
+            assert_eq!(
+                state.judge(&guard, &full_window(25_000), window * 600_000),
+                Verdict::Fault
+            );
+        }
+        assert_eq!(fault_millipercent(&guard), 20_000);
+        let high_limit = ubos_config::ErrorGuard {
+            limit_tenths: 150,
+            ..guard
+        };
+        assert_eq!(fault_millipercent(&high_limit), 30_000);
+    }
+
+    #[test]
+    fn clean_windows_raise_and_a_failed_raise_doubles_the_wait() {
+        let guard = guard_on();
+        let mut state = GuardState::default();
+        let mut at = 0;
+        let mut next = |state: &mut GuardState, error| {
+            at += 600_000;
+            state.judge(&guard, &full_window(error), at)
+        };
+        for _ in 1..RECOVER_WINDOWS {
+            assert_eq!(next(&mut state, 1_000), Verdict::Hold);
+        }
+        assert_eq!(next(&mut state, 1_000), Verdict::Raise);
+        // The raise was too far: two bad windows lower it again.
+        assert_eq!(next(&mut state, 6_000), Verdict::Hold);
+        assert_eq!(next(&mut state, 6_000), Verdict::Lower);
+        assert_eq!(state.recover_windows(), RECOVER_WINDOWS * 2);
+        // A window over half the limit is not clean.
+        assert_eq!(next(&mut state, 3_000), Verdict::Hold);
+        for _ in 1..RECOVER_WINDOWS * 2 {
+            assert_eq!(next(&mut state, 0), Verdict::Hold);
+        }
+        assert_eq!(next(&mut state, 0), Verdict::Raise);
+        state.operator_changed();
+        assert_eq!(state.recover_windows(), RECOVER_WINDOWS);
+    }
+
+    #[test]
+    fn the_wait_never_passes_its_cap() {
+        let guard = guard_on();
+        let mut state = GuardState::default();
+        let mut at = 0;
+        for _ in 0..10 {
+            while {
+                at += 600_000;
+                state.judge(&guard, &full_window(0), at) != Verdict::Raise
+            } {}
+            at += 600_000;
+            state.judge(&guard, &full_window(6_000), at);
+            at += 600_000;
+            assert_eq!(state.judge(&guard, &full_window(6_000), at), Verdict::Lower);
+        }
+        assert_eq!(state.recover_windows(), MAX_RECOVER_WINDOWS);
+    }
+
+    #[test]
+    fn steps_stay_between_the_descent_floor_and_the_operators_value() {
+        let guard = guard_on();
+        // Four 25 MHz steps under 925 MHz.
+        assert_eq!(descent_floor_khz(&guard, 925_000), 825_000);
+        assert_eq!(raise_target(&guard, 875_000, 925_000), Some(900_000));
+        assert_eq!(raise_target(&guard, 915_000, 925_000), Some(925_000));
+        assert_eq!(raise_target(&guard, 925_000, 925_000), None);
+    }
+
+    #[test]
+    fn the_baseline_follows_the_operator_not_the_guard() {
+        let mut baseline = Baseline::default();
+        assert!(baseline.sync(925_000));
+        baseline.set_by_guard(900_000);
+        assert!(!baseline.sync(900_000), "the guard's own value");
+        assert_eq!(baseline.baseline_khz(), Some(925_000));
+        assert!(baseline.sync(850_000), "the operator saved 850 MHz");
+        assert_eq!(baseline.baseline_khz(), Some(850_000));
+        assert!(!baseline.sync(850_000));
     }
 
     #[test]

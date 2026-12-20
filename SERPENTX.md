@@ -7,8 +7,8 @@ It is distributed under the same licence, the GNU General Public License
 version 3 or later; see `COPYING`. Every Braiins copyright notice is kept.
 Files added here carry a SerpentX copyright notice under the same licence.
 
-The changes were made in December 2026. The first three keep the main
-configuration record in the upstream schema. Their settings sit under storage keys of their
+The changes were made in December 2026. None of them changes the main
+configuration record, which keeps the upstream schema. Their settings sit under storage keys of their
 own (0x40 and 0x42), so stock firmware can be flashed back over the web
 UI or USB without losing pools, tuning or network settings. Stock firmware
 ignores those keys, and so does its factory reset: a stock factory reset
@@ -39,11 +39,18 @@ This build's own factory reset clears them.
    per pool, shown in the Pools table).
 3. **Error guard (off by default).** When the error rate stays over a limit for
    two full ten-minute windows in a row, the guard lowers the saved frequency
-   of a fixed tuning by one step, never below a floor, and records the step in
-   the event log. Time without pool work is left out of the windows, so a pool
-   outage never counts as error. The step does not reconnect the pools. It
-   never raises the frequency, and never changes the voltage or a power
-   tuning.
+   of a fixed tuning by one step and records the step in the event log. It
+   never goes below its floor, and never more than four steps below the value
+   the operator saved. After six clean windows in a row (an hour at or under
+   half the limit) it steps back up, never above the operator's value; a step
+   up that has to come back down doubles that wait, up to eight hours. A rate
+   of 20 % or more (or twice the limit, if that is higher) is read as a fault,
+   such as a chip that stopped answering, and leaves the clock alone with one
+   event-log entry. The operator's value is kept in memory, so a reboot takes
+   the saved value as the new one. Time without pool work is left out of the
+   windows, so a pool outage never counts as error. A step does not reconnect
+   the pools, is logged only once the config task has applied it, and never
+   changes the voltage or a power tuning.
    - Code: `ubos/ubos-config/src/error_guard.rs`, `ubos/ubos-api/src/error_rate.rs`,
      `/api/error-guard`.
 
@@ -56,9 +63,30 @@ This build's own factory reset clears them.
    voltage on boot, at the lowest clock, before it ramps to the saved
    setting.
    - Code: `ubos/ubos-asic/src/board.rs` (`FORGE_AXE_HASHBOARD`).
-   - The firmware does not act on the PSU (regulator) temperature. Only the
-     TPS53647's own 115 C over-temperature fault guards it. Watch it when
-     running above 1200 mV.
+   - Item 5 adds the regulator protection that running above 1200 mV needs.
+5. **Regulator protection.** Upstream never acted on the PSU (regulator)
+   temperature or on a regulator fault: a regulator that latched its rail off
+   left the miner at zero hashrate with no recovery. On the Forge Axe, judged
+   against the TMP102 beside the TPS53647:
+   - from 80 C the fan runs at 100 %, until the reading is back under 75 C;
+   - at 90 C mining halts with the rail off, and resumes by itself once a
+     fresh reading is at or under 75 C;
+   - a fault the regulator raises (over-current, over-temperature, over- or
+     under-voltage) halts mining for 60 s, then the rail comes back through a
+     fresh bring-up, which clears the latched fault. Three faults inside an
+     hour keep it halted until the operator clears the halt.
+   The limits are fixed for the board, not stored, so the main record keeps
+   the upstream schema.
+   - Code: `ubos/ubos-thermal/src/psu_guard.rs`, `ubos/ubos-thermal/src/danger.rs`,
+     `ubos/ubos-cooling/src/lib.rs`, `firmware/forge-axe/src/main.rs`.
+6. **Regulator readings.** The TPS53647 is now also read for its input
+   voltage and current, its output current and its own temperature. They are
+   on `:8081/metrics` (`psu_voltage_volts{type="input"}`,
+   `psu_current_amperes{type="input"|"output"}`, `vrm_temperature_celsius`),
+   in `/api/info` (`psu_input_mv`, `psu_input_ma`, `psu_output_ma`,
+   `vrm_temp_c`) and on the dashboard. The input voltage under load, against
+   the supply's own voltage, shows the loss in the input connector.
+   - Code: `ubos/ubos-psu/src/{psu,supply,tps53647,forge_axe,gated}.rs`.
 
 Per-chip clock trims were tried and removed before release. The reason given
 at the time was that the four chips sit in four series voltage domains. That
@@ -69,13 +97,17 @@ them. Trims may come back in a later version.
 Modified upstream files: `README.md`, `Cargo.lock`, `firmware/forge-axe/Cargo.toml`,
 `firmware/forge-axe/src/main.rs`, `firmware/forge-axe/src/rgb.rs`,
 `nix/checks.nix` (adds the `ubos-led` host test row),
-`ubos/ubos-api/openapi.json`, `ubos/ubos-asic/src/board.rs`,
+`ubos/ubos-api/openapi.json`, `ubos/ubos-api/src/schema/info.rs`,
+`ubos/ubos-api/src/tests/rest.rs`, `ubos/ubos-asic/src/board.rs`,
 `ubos/ubos-asic/src/tests/board.rs`, `ubos/ubos-machine/src/machine.rs`,
 `ubos/ubos-machine/src/tests/machine.rs`, `ubos/ubos-psu/src/tests/tps53647.rs`, `ubos/ubos-api/src/{lib,rest,system}.rs`,
 `ubos/ubos-api/src/schema/{info,system_info}.rs`,
 `ubos/ubos-api/src/tests/{openapi,rest,system}.rs`,
 `ubos/ubos-config/src/{lib,message,preview}.rs`, `ubos/ubos-led/src/lib.rs`,
-`ubos/ubos-thermal/src/lib.rs` (per-chip and PSU readings),
+`ubos/ubos-thermal/src/lib.rs` (per-chip and PSU readings, the regulator
+guard), `ubos/ubos-thermal/src/danger.rs`, `ubos/ubos-thermal/Cargo.toml`,
+`ubos/ubos-cooling/src/lib.rs`, `ubos/ubos-config/src/{error_guard,message,preview}.rs`,
+`ubos/ubos-psu/src/{lib,psu,supply,tps53647,forge_axe,gated}.rs`,
 `ubos/stratum-client/src/metrics.rs` (per-pool counters),
 `ubos/ubos-webui/dev/mock.ts`, `ubos/ubos-webui/src/tests/dashboard.rs`
 (gzip budget 28 KiB to 32 KiB),

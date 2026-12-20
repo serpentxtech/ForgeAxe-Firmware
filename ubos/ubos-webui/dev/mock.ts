@@ -48,6 +48,10 @@ function info() {
     psu_voltage_measured_mv: 11940,
     psu_fault: false,
     psu_temp_c: 64,
+    psu_input_mv: 11870,
+    psu_input_ma: 11300,
+    psu_output_ma: 89800,
+    vrm_temp_c: 71,
     pool_stats: [
       { accepted: 4811 + tick, rejected: 3, difficulty: 5739, reconnects: 1 },
       { accepted: 0, rejected: 0, difficulty: 0, reconnects: 4 },

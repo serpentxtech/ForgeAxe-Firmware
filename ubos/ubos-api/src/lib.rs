@@ -58,6 +58,8 @@ ubos_events::events! {
     user_restart()              warn = "User-requested restart",
     user_cleared_thermal_halt() warn = "User cleared the dangerous-temperature halt",
     error_guard_lowered(error_tenths: u32, from_mhz: u32, to_mhz: u32) warn = "Error guard: {} tenths of a percent over ten minutes, frequency lowered from {} MHz to {} MHz",
+    error_guard_raised(error_tenths: u32, from_mhz: u32, to_mhz: u32) info = "Error guard: {} tenths of a percent over ten minutes, frequency raised from {} MHz back to {} MHz",
+    error_guard_fault(error_tenths: u32) warn = "Error guard: {} tenths of a percent over ten minutes is a fault, not a clock limit; the frequency is left alone",
 }
 
 pub use error_rate::{ErrorRate, publish_chip_layout};

@@ -37,7 +37,7 @@ use ubos_metrics::catalog::{PSU_POWER, TYPE_LABEL};
 use ubos_metrics::metric;
 use ubos_metrics::value::Flag;
 
-use crate::{CommandError, Error, ModelString, Psu, VoltageSource};
+use crate::{CommandError, Error, ModelString, Psu, Telemetry, VoltageSource};
 
 #[cfg(test)]
 #[path = "tests/supply.rs"]
@@ -125,9 +125,21 @@ struct Link {
     reading: Watch<CSMutex, PsuReading, WATCH_CAPACITY>,
     setpoint: Watch<CSMutex, Setpoint, 1>,
     model: Watch<CSMutex, ModelString, 1>,
+    /// `SerpentX`: the last extra readings of the supply.
+    telemetry: Watch<CSMutex, Telemetry, 1>,
+    /// `SerpentX`: the faults the supply raised since boot, counted on each
+    /// rising edge, so a consumer that polls sees every new one.
+    faults: AtomicU32,
 }
 
 static STATE: Link = Link::new();
+
+/// `SerpentX`: how many faults the supply has raised since boot. A consumer
+/// that keeps the last count it saw learns of each new fault.
+#[must_use]
+pub fn fault_count() -> u32 {
+    STATE.faults.load(Ordering::Relaxed)
+}
 
 static TAKEN: TakeOnce = TakeOnce::new("psu");
 
@@ -155,6 +167,8 @@ impl Link {
             reading: Watch::new(),
             setpoint: Watch::new(),
             model: Watch::new(),
+            telemetry: Watch::new(),
+            faults: AtomicU32::new(0),
         }
     }
 }
@@ -264,6 +278,13 @@ impl Handle {
     #[must_use]
     pub fn model(&self) -> Option<ModelString> {
         STATE.model.try_get()
+    }
+
+    /// `SerpentX`: the last extra readings, or `None` for a supply that
+    /// takes none and before the first poll.
+    #[must_use]
+    pub fn telemetry(&self) -> Option<Telemetry> {
+        STATE.telemetry.try_get()
     }
 }
 
@@ -464,6 +485,7 @@ impl<P: Psu> PowerSupply<P> {
                 STATE.model.sender().send(model);
             }
         }
+        let telemetry = self.step(self.driver.read_telemetry()).await?;
         let status_result = self.step(self.driver.read_status()).await?;
         let setpoint = STATE.setpoint.try_get();
         let set_voltage = setpoint.map_or(Voltage::from_mv(0), |setpoint| setpoint.landed);
@@ -520,6 +542,10 @@ impl<P: Psu> PowerSupply<P> {
                 }
             }
         }
+        if let Some(telemetry) = telemetry {
+            publish_telemetry(&telemetry);
+            STATE.telemetry.sender().send(telemetry);
+        }
         if setpoint.is_some() {
             // The voltage the rail was last set to, pushed on every poll
             // once a command has set it.
@@ -574,6 +600,7 @@ impl<P: Psu> PowerSupply<P> {
                 // in hardware, so a trip must not be silent, but every poll
                 // would spam.
                 if fault_now && !poll.fault_active {
+                    STATE.faults.fetch_add(1, Ordering::Relaxed);
                     crate::events::psu_fault();
                     ubos_logging::warn!(
                         "psu FAULT: overvoltage={} current_limit={} undervoltage={} thermal_shutdown={}",
@@ -615,6 +642,28 @@ pub const COMMAND_GRACE: embassy_time::Duration = embassy_time::Duration::from_m
 /// How long one heartbeat may run. A healthy pulse ends well inside it,
 /// so only a pulse stuck on the bus is dropped.
 pub const HEARTBEAT_TIMEOUT: embassy_time::Duration = embassy_time::Duration::from_secs(1);
+
+/// `SerpentX`: push the extra readings, each only when the part answered it.
+fn publish_telemetry(telemetry: &Telemetry) {
+    if let Some(voltage) = telemetry.input_voltage {
+        metric!("psu_voltage_volts", voltage)
+            .label(TYPE_LABEL, "input")
+            .try_push();
+    }
+    if let Some(current) = telemetry.input_current {
+        metric!("psu_current_amperes", current)
+            .label(TYPE_LABEL, "input")
+            .try_push();
+    }
+    if let Some(current) = telemetry.output_current {
+        metric!("psu_current_amperes", current)
+            .label(TYPE_LABEL, "output")
+            .try_push();
+    }
+    if let Some(temperature) = telemetry.temperature {
+        metric!("vrm_temperature_celsius", temperature).try_push();
+    }
+}
 
 /// Push a measured voltage of the output rail under the `type` of its
 /// source, so a board that reads the rail from the supply and from a

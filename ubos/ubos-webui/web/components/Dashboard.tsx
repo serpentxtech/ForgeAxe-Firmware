@@ -353,7 +353,24 @@ export default function Dashboard({ shown }: DashboardProps) {
             )
           }
         />
-        <StatCard label="PSU temperature" value={info?.psu_temp_c != null ? info.psu_temp_c + ' °C' : '–'} />
+        <StatCard
+          label="PSU / regulator temp"
+          value={
+            <>
+              <span>{info?.psu_temp_c != null ? info.psu_temp_c + ' °C' : '–'}</span> /{' '}
+              <span>{info?.vrm_temp_c != null ? info.vrm_temp_c + ' °C' : '–'}</span>
+            </>
+          }
+        />
+        <StatCard
+          label="Input voltage / current"
+          value={
+            <>
+              <span>{fmtVolts(info?.psu_input_mv)}</span> /{' '}
+              <span>{info?.psu_input_ma != null ? (info.psu_input_ma / 1000).toFixed(1) + ' A' : '–'}</span>
+            </>
+          }
+        />
         <StatCard
           label="Voltage set / measured"
           value={<><span>{fmtVolts(info?.psu_voltage_set_mv)}</span> / <span>{fmtVolts(measuredVoltage)}</span></>}

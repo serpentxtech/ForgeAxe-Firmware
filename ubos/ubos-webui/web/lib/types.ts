@@ -68,6 +68,14 @@ export interface Info {
   psu_fault?: boolean;
   /** The supply's own temperature in °C, `null` without that sensor. */
   psu_temp_c?: number | null;
+  /** Supply input voltage in mV, `null` when the supply does not read it. */
+  psu_input_mv?: number | null;
+  /** Supply input current in mA, `null` when not read. */
+  psu_input_ma?: number | null;
+  /** Output rail current in mA, `null` when not read. */
+  psu_output_ma?: number | null;
+  /** The regulator controller's own temperature in °C, `null` when not read. */
+  vrm_temp_c?: number | null;
   /** Share counters of each pool slot since boot, by slot. */
   pool_stats?: PoolStats[];
   /** Bitmask of live pool slots: bit N set means slot N is alive. */
