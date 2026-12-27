@@ -58,8 +58,17 @@ function push(buf: Sample[], value: Sample): void {
 
 let failures = 0;
 let timer: ReturnType<typeof setInterval> | null = null;
+// `SerpentX`: a busy board (a settings save) can take longer than one poll
+// period; skipping a poll while the last one waits keeps the answers in order.
+// A request has no timeout, so one stuck past STUCK_MS stops holding up the
+// rest.
+const STUCK_MS = 10_000;
+let pollStarted: number | null = null;
 
 async function tick(): Promise<void> {
+  const started = Date.now();
+  if (pollStarted != null && started - pollStarted < STUCK_MS) return;
+  pollStarted = started;
   try {
     // One after the other, because the REST pool is often one connection
     // deep. A failure of either one is a miss.
@@ -76,6 +85,8 @@ async function tick(): Promise<void> {
   } catch (error) {
     failures++;
     if (failures >= FAIL_THRESHOLD) dash.link = false;
+  } finally {
+    if (pollStarted === started) pollStarted = null;
   }
   sig.notify();
 }

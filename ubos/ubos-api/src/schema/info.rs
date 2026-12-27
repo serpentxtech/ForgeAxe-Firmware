@@ -99,6 +99,10 @@ pub struct ApiInfo {
     /// The share counters of each pool slot since boot, by slot.
     #[cfg_attr(feature = "schema", schemars(with = "&[ApiPoolStats]"))]
     pub pool_stats: Vec<ApiPoolStats, POOL_SLOTS>,
+    /// `SerpentX`: the highest difficulty a share of this miner ever
+    /// reached, over every pool and across restarts, `0` before the first.
+    /// A factory reset clears it.
+    pub best_ever: u64,
     /// Bitmask of live pool slots: bit N is set when pool N is alive.
     pub pools: u8,
     /// Seconds left in the network confirm window, or zero when no change
@@ -171,6 +175,12 @@ pub struct ApiPoolStats {
     pub difficulty: u64,
     /// Times the connection to the pool was opened again.
     pub reconnects: u32,
+    /// `SerpentX`: the highest difficulty a share found for this slot
+    /// reached since boot, `0` before the first.
+    pub best: u64,
+    /// `SerpentX`: seconds since the pool last accepted a share, `null`
+    /// before the first.
+    pub last_share_s: Option<u64>,
 }
 
 impl From<stratum_client::metrics::PoolMetricsSnapshot> for ApiPoolStats {
@@ -180,6 +190,8 @@ impl From<stratum_client::metrics::PoolMetricsSnapshot> for ApiPoolStats {
             rejected: snapshot.shares_rejected,
             difficulty: snapshot.difficulty.get(),
             reconnects: snapshot.reconnects,
+            best: snapshot.best_share,
+            last_share_s: None,
         }
     }
 }

@@ -74,7 +74,7 @@ mod tests;
 /// array at `MAX_CHAINS`, and pins its length under this size, so a new
 /// field that outgrows the buffer fails there instead of truncating the
 /// tail.
-const API_INFO_BODY_BUFFER_SIZE: usize = 3072;
+const API_INFO_BODY_BUFFER_SIZE: usize = 3584;
 
 const CONFIG_ACK_BODY: &[u8] = b"{\"ok\":true}";
 
@@ -229,11 +229,20 @@ impl RestApiService {
                 .map(Temperature::celsius_i32),
             pool_stats: (0..ubos_config::POOL_SLOTS)
                 .map(|slot| {
-                    self.stratum
-                        .pool(slot)
-                        .map_or_else(ApiPoolStats::default, ApiPoolStats::from)
+                    let snapshot = self.stratum.pool(slot);
+                    let mut stats = snapshot.map_or_else(ApiPoolStats::default, ApiPoolStats::from);
+                    // `SerpentX`: the age of the last accepted share.
+                    stats.last_share_s = snapshot
+                        .and_then(|snapshot| snapshot.last_accept_secs)
+                        .map(|at| Instant::now().as_secs().saturating_sub(at));
+                    stats
                 })
                 .collect(),
+            // `SerpentX`: a share found since the last store counts at once.
+            best_ever: self
+                .config
+                .best_share()
+                .max(stratum_client::metrics::best_share()),
             pools: self.stratum.pool_alive_bitmap(),
             net_confirm_seconds: self.config.pending_seconds_remaining(),
             running: matches!(mining_state, Some(ubos_mining::MiningState::Running)),

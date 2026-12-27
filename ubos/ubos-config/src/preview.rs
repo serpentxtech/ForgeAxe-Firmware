@@ -116,6 +116,9 @@ struct Context<'a, S> {
     committed: Config,
     defaults: &'a HashboardDefaults,
     default_tuning: DefaultTuning,
+    /// `SerpentX`: a factory reset ran and the reboot is on its way, so
+    /// the best share it cleared is not written back.
+    reset: bool,
 }
 
 /// Run the network preview machine for the config task, from
@@ -133,6 +136,7 @@ pub(crate) async fn run<S: Storage>(
         committed,
         defaults,
         default_tuning,
+        reset: false,
     };
     let mut state = PreviewState::Settled(Settled);
     loop {
@@ -185,6 +189,7 @@ impl<S: Storage> Context<'_, S> {
     /// Reset the configuration to the defaults of the board and ask for
     /// the reboot that follows a factory reset.
     async fn factory_reset(&mut self) {
+        self.reset = true;
         self.committed = crate::factory_reset(
             self.runner,
             &mut self.storage,
@@ -214,6 +219,19 @@ impl<S: Storage> Context<'_, S> {
         }
         crate::error_guard::publish(guard);
         info!("config: error guard updated");
+    }
+
+    /// `SerpentX`: store `difficulty` as the best share when it beats the
+    /// record. A failed store still puts it in force, until the next boot.
+    async fn record_best_share(&mut self, difficulty: u64) {
+        if self.reset || difficulty <= crate::best_share::current() {
+            return;
+        }
+        if !crate::best_share::store(difficulty, &mut self.storage).await {
+            warn!("config: best share store failed, in force until reboot only");
+        }
+        crate::best_share::publish(difficulty);
+        info!("config: new best share, difficulty {}", difficulty);
     }
 
     /// Move the committed fixed tuning from `from` to `to`, when it still
@@ -292,6 +310,7 @@ impl<S: Storage> State<Context<'_, S>> for Settled {
             Message::Downgrade(staged) => context.downgrade(staged).await,
             Message::SetLighting(lighting) => context.set_lighting(lighting).await,
             Message::SetErrorGuard(guard) => context.set_error_guard(guard).await,
+            Message::RecordBestShare(difficulty) => context.record_best_share(difficulty).await,
             Message::GuardFixedFrequency { from, to } => {
                 context.guard_fixed_frequency(from, to).await;
             }
@@ -372,6 +391,10 @@ impl Pending {
             }
             Message::SetErrorGuard(guard) => {
                 context.set_error_guard(guard).await;
+                PendingNext::Stay(self)
+            }
+            Message::RecordBestShare(difficulty) => {
+                context.record_best_share(difficulty).await;
                 PendingNext::Stay(self)
             }
             Message::GuardFixedFrequency { from, to } => {

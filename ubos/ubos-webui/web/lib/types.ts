@@ -49,6 +49,10 @@ export interface PoolStats {
   rejected: number;
   difficulty: number;
   reconnects: number;
+  /** SerpentX: the highest share difficulty found for this slot since boot; 0 before the first. */
+  best?: number;
+  /** SerpentX: seconds since the pool last accepted a share; null before the first. */
+  last_share_s?: number | null;
 }
 
 export interface Info {
@@ -78,6 +82,8 @@ export interface Info {
   vrm_temp_c?: number | null;
   /** Share counters of each pool slot since boot, by slot. */
   pool_stats?: PoolStats[];
+  /** SerpentX: the best share difficulty this miner ever reached, kept across restarts; 0 before the first. */
+  best_ever?: number;
   /** Bitmask of live pool slots: bit N set means slot N is alive. */
   pools?: number;
   net_confirm_seconds?: number;

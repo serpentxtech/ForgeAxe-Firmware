@@ -55,6 +55,9 @@ pub enum Message {
     /// Store and put in force the error guard settings. The sender has
     /// validated them.
     SetErrorGuard(ErrorGuard),
+    /// `SerpentX`: keep this share difficulty as the miner's best, when it
+    /// beats the one stored.
+    RecordBestShare(u64),
     /// The error guard's step: move a fixed tuning from `from` to `to`,
     /// down or back up, persist and publish it without reconnecting the
     /// pools. Applied only while the committed tuning is fixed at `from`,

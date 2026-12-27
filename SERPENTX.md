@@ -9,7 +9,7 @@ Files added here carry a SerpentX copyright notice under the same licence.
 
 The changes were made in December 2026. None of them changes the main
 configuration record, which keeps the upstream schema. Their settings sit under storage keys of their
-own (0x40 and 0x42), so stock firmware can be flashed back over the web
+own (0x40, 0x42, 0x43 and 0x45), so stock firmware can be flashed back over the web
 UI or USB without losing pools, tuning or network settings. Stock firmware
 ignores those keys, and so does its factory reset: a stock factory reset
 leaves them stored, and they come back if this build is flashed again.
@@ -90,6 +90,41 @@ This build's own factory reset clears them.
    `vrm_temp_c`) and on the dashboard. The input voltage under load, against
    the supply's own voltage, shows the loss in the input connector.
    - Code: `ubos/ubos-psu/src/{psu,supply,tps53647,forge_axe,gated}.rs`.
+7. **Saving keeps unchanged pools connected.** Upstream reconnects every pool
+   on any configuration save. A pool now reconnects only when its own host,
+   port, worker, password or protocol changed, so editing a backup does not
+   interrupt the pool being mined.
+   - Code: `ubos/ubos-config/src/pool.rs` (`same_endpoint`),
+     `ubos/ubos-config/src/tests/pool_endpoint.rs` (new),
+     `ubos/ubos-firmware/src/stratum.rs`.
+8. **Best share.** The dashboard shows the best share the miner ever found,
+   over every pool, kept through restarts and updates. It is stored under key
+   0x45, only when it is beaten. The miner checks every 15 seconds, so a
+   power cut can lose a record found in the last 15. A factory reset clears
+   it. Each pool card also shows its best share since boot and how long ago
+   the pool last accepted one. `/api/info` carries them as `best_ever`, and
+   `best` and `last_share_s` per pool; its body buffer grew from 3072 to
+   3584 bytes.
+   - Code: `ubos/ubos-config/src/best_share.rs` and its tests (new),
+     `ubos/ubos-config/src/{lib,message,preview}.rs`,
+     `ubos/mining-protocol/src/hashing.rs`, `ubos/stratum-client/src/metrics.rs`,
+     `ubos/ubos-mining/src/serial.rs`,
+     `ubos/ubos-api/src/{error_rate,rest,schema/info}.rs`.
+9. **Clearer dashboard and settings.** The dashboard has a card per pool that
+   says Mining, Connected, Standing by or Down, and a line above the cards
+   when the first pool is down. The charts use most of their height, label
+   the gridlines between the ends, and keep the hover box clear of the
+   cursor. The Pools page has a card per pool with labelled fields and hints,
+   arrows to change the order, an Undo after removing a pool, a Show button on
+   the password, and a save bar that says which pools a save will reconnect.
+   Mining stays one pool at a time with backups, as upstream. The other
+   settings pages gained help text, and the System page and the footer name
+   the release (`ubos/ubos-webui/web/lib/release.ts`). A `.gitattributes`
+   keeps text files LF.
+   - Code: `ubos/ubos-webui/web/lib/{pools,release}.ts` (new),
+     `ubos/ubos-webui/web/lib/{api,store,types}.ts`, `ubos/ubos-webui/web/app.tsx`,
+     `ubos/ubos-webui/web/components/{Chart,ConfigGuard,ConfigLighting,ConfigMining,ConfigNetwork,ConfigPools,ConfigSystem,ConfigThermal,Dashboard}.tsx`,
+     `ubos/ubos-webui/web/styles/index.css`, `.gitattributes` (new).
 
 Per-chip clock trims were tried and removed before release. The reason given
 at the time was that the four chips sit in four series voltage domains. That
@@ -111,11 +146,15 @@ Modified upstream files: `README.md`, `Cargo.lock`, `firmware/forge-axe/Cargo.to
 guard), `ubos/ubos-thermal/src/danger.rs`, `ubos/ubos-thermal/Cargo.toml`,
 `ubos/ubos-cooling/src/lib.rs`, `ubos/ubos-config/src/{error_guard,message,preview}.rs`,
 `ubos/ubos-psu/src/{lib,psu,supply,tps53647,forge_axe,gated}.rs`,
-`ubos/stratum-client/src/metrics.rs` (per-pool counters),
+`ubos/stratum-client/src/metrics.rs` (per-pool counters, best and last share),
+`ubos/stratum-client/src/tests/state.rs`, `ubos/mining-protocol/src/hashing.rs`
+and `src/tests/hashing.rs` (share difficulty), `ubos/ubos-mining/src/serial.rs`,
+`ubos/ubos-config/src/pool.rs`, `ubos/ubos-config/src/tests/preview.rs`,
+`ubos/ubos-firmware/src/stratum.rs`, `ubos/ubos-webui/web/app.tsx`,
 `ubos/ubos-webui/dev/mock.ts`, `ubos/ubos-webui/src/tests/dashboard.rs`
-(gzip budget 28 KiB to 32 KiB),
-`ubos/ubos-webui/web/components/{Config,Dashboard}.tsx`,
-`ubos/ubos-webui/web/lib/types.ts`, `ubos/ubos-webui/web/styles/index.css`.
+(gzip budget 28 KiB to 36 KiB),
+`ubos/ubos-webui/web/components/{Chart,Config,ConfigMining,ConfigNetwork,ConfigPools,ConfigSystem,ConfigThermal,Dashboard}.tsx`,
+`ubos/ubos-webui/web/lib/{api,store,types}.ts`, `ubos/ubos-webui/web/styles/index.css`.
 
 ## Building
 

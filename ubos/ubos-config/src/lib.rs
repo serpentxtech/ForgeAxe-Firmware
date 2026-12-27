@@ -84,6 +84,7 @@ mod tests_seed;
 mod tests_schema;
 
 pub mod api;
+pub mod best_share;
 pub mod board;
 pub mod cooling;
 pub mod error_guard;
@@ -386,6 +387,13 @@ impl Handle {
             return Some(fee.pool.entry(operator));
         }
         current.pool.get(slot).cloned()
+    }
+
+    /// `SerpentX`: the difficulty of the best share this miner ever stored,
+    /// `0` before the first.
+    #[must_use]
+    pub fn best_share(&self) -> u64 {
+        best_share::current()
     }
 
     /// The `GET /api/config` body: the current config with the fee entry
@@ -831,6 +839,8 @@ pub async fn run<S: Storage>(
     let committed = load_initial(&mut storage, defaults, info, seed).await;
     // Before the first publish, which the error guard waits for.
     error_guard::publish_baseline(error_guard::load_baseline(&mut storage).await);
+    // `SerpentX`: before the first publish too, so nothing reads a zero record.
+    best_share::publish(best_share::load(&mut storage).await);
     runner.publish(committed.clone());
     runner.publish_lighting(lighting::load(&mut storage).await);
     error_guard::publish(error_guard::load(&mut storage).await);
@@ -1229,6 +1239,10 @@ async fn factory_reset<S: Storage>(
     if !error_guard::store_baseline(GuardBaseline::default(), storage).await {
         warn!("config: error guard baseline store failed during the factory reset");
     }
+    if !best_share::store(0, storage).await {
+        warn!("config: best share store failed during the factory reset");
+    }
+    best_share::publish(0);
     runner.publish(config.clone());
     info!("config: factory reset to defaults");
     crate::events::factory_reset();

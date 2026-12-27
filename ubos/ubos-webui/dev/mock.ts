@@ -53,11 +53,13 @@ function info() {
     psu_output_ma: 89800,
     vrm_temp_c: 71,
     pool_stats: [
-      { accepted: 4811 + tick, rejected: 3, difficulty: 5739, reconnects: 1 },
-      { accepted: 0, rejected: 0, difficulty: 0, reconnects: 4 },
-      { accepted: 0, rejected: 0, difficulty: 0, reconnects: 0 },
+      { accepted: 4811 + tick, rejected: 3, difficulty: 5739, reconnects: 1, best: 48_213_775, last_share_s: tick % 9 },
+      { accepted: 0, rejected: 0, difficulty: 4096, reconnects: 4, best: 0, last_share_s: null },
+      { accepted: 0, rejected: 0, difficulty: 0, reconnects: 0, best: 0, last_share_s: null },
     ],
-    pools: 0b001, // slot 0 alive
+    best_ever: 87_402_118_330,
+    // SerpentX: slots 0 and 1 alive; UBOS_MOCK_DOWN=1 takes the first down.
+    pools: process.env.UBOS_MOCK_DOWN === '1' ? 0b010 : 0b011,
     net_confirm_seconds: 0,
     running: pauseReason === null,
     paused: pauseReason !== null,
@@ -69,7 +71,7 @@ function info() {
     product_name: 'Example Miner 1',
     nominal_hashrate: 2.4e12,
     ota: { runningSlot: 'A', runningVersion: 42, maxImageBytes: 952 * 1024 },
-    chains: CHAINS,
+    chains: process.env.UBOS_MOCK_DOWN === '1' ? CHAINS.map((c) => (c.pool === 0 ? { ...c, pool: 1 } : c)) : CHAINS,
   };
 }
 
@@ -127,15 +129,20 @@ const CONFIG = {
     },
     null,
   ],
-  // The fee pool the board installs, served beside the operator's list.
-  fee: {
-    host: 'fee.example.com',
-    port: 4444,
-    user: 'fee.worker',
-    protocol: { Sv2: { pool_pubkey: null } },
-    weight: 0,
-  },
-  fee_permille: 25,
+  // The fee pool a fee board installs, served beside the operator's list.
+  // SerpentX: only with UBOS_MOCK_FEE=1, as this board runs none.
+  ...(process.env.UBOS_MOCK_FEE === '1'
+    ? {
+        fee: {
+          host: 'fee.example.com',
+          port: 4444,
+          user: 'fee.worker',
+          protocol: { Sv2: { pool_pubkey: null } },
+          weight: 0,
+        },
+        fee_permille: 25,
+      }
+    : {}),
   thermal: {
     sample_interval_ms: 1000,
     dangerous_hashboard_temp: 85000,
@@ -250,6 +257,10 @@ export function mockApi(): Middleware {
 
     // Mutating endpoints just acknowledge.
     if (req.method === 'POST' || req.method === 'PATCH') {
+      // SerpentX: log the body so a check can read what a save sent.
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => console.log(`mock ${req.method} ${url} ${body}`));
       send(res, { ok: true });
       return;
     }

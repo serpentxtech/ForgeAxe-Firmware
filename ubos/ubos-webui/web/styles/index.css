@@ -320,7 +320,7 @@ main > * {
 
 .ax {
   fill: var(--mute);
-  font-size: 9px;
+  font-size: 11px;
   font-family: var(--ff-mono);
 }
 
@@ -481,6 +481,150 @@ main > * {
    chain and chip tracks; the share counts sit under the frequency. */
 .purl {
   grid-column: span 2;
+}
+
+/* SerpentX: one card per pool, in its slot colour, laid out like the
+   main stats: what it mines, what it got, and how its link is. A backup
+   card is dashed, as it stands by. */
+.pcds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.pcd {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px 16px;
+  background: var(--panel);
+  border-top: 3px solid var(--pc);
+  min-width: 0;
+}
+
+.pcd.backup {
+  background: transparent;
+  border: 1px dashed var(--border);
+  border-top: 3px dashed var(--pc);
+}
+
+.pcdHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-body);
+}
+
+.pcdName {
+  color: var(--fg);
+  font-weight: var(--fw-emp);
+}
+
+.pcdRole {
+  color: var(--pc);
+  font-size: var(--fs-label);
+}
+
+.pcdHead .ps {
+  margin-left: auto;
+  color: var(--mute);
+}
+
+.pcd.live .pd {
+  background: var(--green);
+}
+
+.pcd.empty .pd,
+.pcd.off .pd {
+  background: var(--mute);
+}
+
+/* A backup that is up stands by: an outlined dot, ready but not mining. */
+.pcd.standby .pd {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--green);
+}
+
+/* A pool meant to be mining that is down: red, so it is not missed. */
+.pcd.down {
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+
+.pcd.down .pd {
+  background: var(--red);
+}
+
+.pcd.down .pcdHead .ps {
+  color: var(--red);
+}
+
+/* The Pools header line that names the pools that are down. */
+.pdown {
+  margin: -8px 0 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--red);
+  background: var(--panel);
+  color: var(--red);
+  font-size: var(--fs-body);
+}
+
+.pcdUrl,
+.pcdUser {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--fs-label) var(--ff-mono);
+  color: var(--mute);
+}
+
+.pcdUrl {
+  color: var(--fg);
+}
+
+.pcdHr {
+  margin-top: 4px;
+  font-size: var(--fs-val);
+  font-weight: var(--fw-emp);
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.pcdWork {
+  color: var(--mute);
+  font-size: var(--fs-label);
+}
+
+.pcdBest {
+  color: var(--fg);
+  font-weight: var(--fw-emp);
+}
+
+.pcdStats {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 6px 0 0;
+  font-size: var(--fs-label);
+}
+
+.pcdStats dt {
+  color: var(--mute);
+}
+
+.pcdStats dd {
+  margin: 0;
+  text-align: right;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.pcdStats .rej-bad {
+  color: var(--orange);
+}
+
+.pcdNone {
+  color: var(--mute);
+  font-size: var(--fs-body);
 }
 
 .pool .rej-bad {
@@ -1238,42 +1382,175 @@ main > * {
   font-size: var(--fs-body);
 }
 
-/* Pools table: one row per slot as a four-column grid. The toggle
-   column sizes to the switch, the URL column takes twice the width of
-   the username and password columns. The header row reuses the .evtab
-   heading treatment. Rows are separated by the page background through a
-   3px grid gap, matching the .fldRows stack. */
-.poolTable {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 0.85fr) minmax(0, 1fr);
-  gap: 3px 12px;
-  align-items: center;
-}
-
-.poolHead,
-.poolRow {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  align-items: center;
-}
-
-.poolRow {
-  padding: 12px 16px;
+/* SerpentX: the Pools page: a card per pool with labelled fields. Each
+   card carries its slot colour in --pc, the one the dashboard uses. */
+.pcard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 16px;
   background: var(--panel);
+  border-top: 3px solid var(--border);
 }
 
-.poolHead {
-  padding: 0 16px;
-  height: 40px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
+.pcard.live {
+  border-top-color: var(--pc);
 }
 
-.poolHead span {
+.pcard.bad {
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+
+.pcHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pcName {
+  color: var(--fg);
+  font-weight: var(--fw-emp);
+}
+
+.pcRole {
+  color: var(--mute);
+  font-size: var(--fs-label);
+}
+
+.pcard.live .pcRole {
+  color: var(--pc);
+}
+
+.pcTools {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* The small buttons outrank `.cfgsec button`, which draws every config
+   button as the big accent Save button. */
+.cfgsec .pcTool {
+  justify-content: center;
+  width: 32px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0;
+  background: var(--field);
+  color: var(--fg);
+  border: 0;
+  cursor: pointer;
+}
+
+.cfgsec .pcTool:hover {
+  background: var(--hover-bg);
+}
+
+.cfgsec .pcTool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.pcFields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 0.8fr);
+  gap: 12px;
+}
+
+.cfgsec .pcFields label {
+  margin: 0 0 4px;
+}
+
+.pcHint {
+  display: block;
+  margin-top: 4px;
+  color: var(--mute);
+  font-size: var(--fs-label);
+  line-height: 1.4;
+}
+
+.pcErr {
+  margin: 0;
+  color: var(--red);
+  font-size: var(--fs-body);
+}
+
+/* SerpentX: the Pools page save bar sticks to the bottom of the view and
+   says what saving will do. */
+.saveBar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 8px;
+  padding: 10px 0;
+  background: var(--bg);
+}
+
+.saveMsg {
   color: var(--mute);
   font-size: var(--fs-body);
-  font-weight: var(--fw-emp);
+}
+
+.saveBar.dirty .saveMsg {
+  color: var(--orange);
+}
+
+.passWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.passWrap .poolInp {
+  flex: 1;
+  min-width: 0;
+}
+
+.pcUndo {
+  margin: 0 0 8px;
+  color: var(--mute);
+  font-size: var(--fs-body);
+}
+
+.guardList {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.guardList li + li {
+  margin-top: 4px;
+}
+
+.cfgsec .linkBtn {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-body);
+  text-decoration: underline;
+  cursor: pointer;
+  justify-self: start;
+  align-self: flex-start;
+}
+
+.cfgsec .linkBtn:hover,
+.cfgsec .pcAdd:hover {
+  background: none;
+  color: var(--accent-hi);
+}
+
+.cfgsec .pcAdd {
+  align-self: flex-start;
+  padding: 10px 16px;
+  background: none;
+  color: var(--accent);
+  border: 1px dashed var(--accent);
+  cursor: pointer;
 }
 
 .poolInp {
@@ -1297,28 +1574,26 @@ main > * {
   opacity: 0.5;
 }
 
-/* Password column stand-in for an Sv2 pool with no key in its URL. It
-   states that the authority check is skipped. */
+/* Password stand-in for an Sv2 pool with no key in its URL. It states
+   that the authority check is skipped. */
 .poolTrust {
+  display: flex;
+  align-items: center;
+  height: 40px;
   color: var(--mute);
   font-size: var(--fs-body);
   line-height: 1.3;
 }
 
-/* Below the narrow breakpoint each row stacks into a card and the
-   header row is dropped. */
+.poolNote {
+  margin: 0;
+  color: var(--mute);
+  font-size: var(--fs-body);
+}
+
 @media (max-width: 760px) {
-  .poolTable {
+  .pcFields {
     grid-template-columns: 1fr;
-  }
-
-  .poolHead {
-    display: none;
-  }
-
-  .poolRow {
-    grid-template-columns: 1fr;
-    gap: 8px;
   }
 }
 

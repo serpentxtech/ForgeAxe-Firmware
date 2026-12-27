@@ -3,6 +3,7 @@ import type { ComponentChildren } from 'preact';
 import Chart from './Chart';
 import { tempKey, useDash } from '../lib/store';
 import { getConfig } from '../lib/api';
+import { POOL_COLORS, downNote, fmtAgo, fmtDiff, poolStatus } from '../lib/pools';
 import { fmtHr, fmtUp, fmtPower, fmtVolts } from '../lib/format';
 import { MC_PER_C, MINING_STATE_CLASS, MINING_STATE_LABEL, PAUSE_LABEL, SOURCE_LABEL, SOURCES } from '../lib/types';
 import type { ChainInfo, CoolingConfig, ErrorRate, Info, PoolStats, Source, Statistic } from '../lib/types';
@@ -265,17 +266,24 @@ export default function Dashboard({ shown }: DashboardProps) {
       : 'temp-ok';
   }
 
+  // SerpentX: true once the config has loaded.
+  const loaded = poolCfg.every((meta) => meta !== undefined);
+
+  const minedNow = (slot: number): boolean => !!info?.chains?.some((chain) => chain.pool === slot);
+
   function poolState(slot: number): Status {
     const mask = (info?.pools ?? 0) | 0;
-    const alive = (mask >> slot) & 1;
-    const meta = poolCfg[slot];
-    if (alive && info?.running && info.chains?.some((chain) => chain.pool === slot)) {
-      return { cls: 'live', text: 'Mining' };
-    }
-    if (alive) return { cls: 'live', text: 'Alive' };
-    if (meta === null) return { cls: 'empty', text: 'Empty' };
-    return { cls: '', text: 'Dead' };
+    return poolStatus({
+      alive: ((mask >> slot) & 1) === 1,
+      running: !!info?.running && !info.paused,
+      mined: minedNow(slot),
+      primary: slot === 0,
+    });
   }
+
+  // SerpentX: said over the cards, so a first pool that dropped is hard to miss.
+  const miningSlot = poolCfg.findIndex((meta, slot) => !!meta && poolState(slot).text === 'Mining');
+  const downText = downNote(!!info && !!poolCfg[0] && poolState(0).cls === 'down', miningSlot < 0 ? null : miningSlot, !!info?.running && !info.paused);
 
   return (
     <>
@@ -390,8 +398,82 @@ export default function Dashboard({ shown }: DashboardProps) {
         </div>
         <StatCard label="Time UTC" value={info?.time ? info.time.replace(/ UTC$/, '') : '–'} />
         {temperature?.ambient != null && <StatCard label="Ambient Temperature" value={temperature.ambient + ' °C'} />}
+        {/* SerpentX: full width where the ambient card fills the row before it. */}
+        <StatCard
+          label="Best share ever"
+          wide={temperature?.ambient != null}
+          value={
+            <span title="The highest difficulty any share of this miner ever reached, over every pool. It is kept through restarts and updates; a factory reset clears it.">
+              {fmtDiff(info?.best_ever ?? 0)}
+            </span>
+          }
+        />
       </aside>
 
+      <div class="card pools">
+        <div class="ph">
+          <div class="k">Pools</div>
+          <a class="plink" href="#config/pools">Configure</a>
+        </div>
+        {downText && (
+          <p class="pdown" role="alert">
+            {downText}
+          </p>
+        )}
+        {loaded && poolCfg.every((meta) => !meta) && (
+          <p class="pcdNone">
+            No pool is set up yet. <a href="#config/pools">Add one</a> to start mining.
+          </p>
+        )}
+        <div class="pcds">
+          {poolCfg.map((meta, slot) => {
+            if (!meta) return null;
+            const st = poolState(slot);
+            const stats = info?.pool_stats?.[slot];
+            const backup = slot > 0;
+            // The chains mine one pool at a time, so that pool has the whole hashrate.
+            const hr = st.text === 'Mining' && info?.hashrate != null ? fmtHr(info.hashrate) : '—';
+            return (
+              <div
+                class={'pcd ' + st.cls + (backup && st.text !== 'Mining' ? ' backup' : '')}
+                key={slot}
+                style={{ '--pc': POOL_COLORS[slot] }}
+              >
+                <div class="pcdHead">
+                  <span class="pcdName">Pool {slot + 1}</span>
+                  <span class="pcdRole">{slot === 0 ? 'Mines first' : `Backup ${slot}`}</span>
+                  <span class="ps">
+                    <span class="pd" />
+                    {st.text}
+                  </span>
+                </div>
+                <div class="pcdUrl" title={meta.sv2 ? 'Stratum V2' : 'Stratum V1'}>
+                  {meta.host}:{meta.port} · {meta.sv2 ? 'SV2' : 'SV1'}
+                </div>
+                <div class="pcdUser" title={meta.user}>
+                  {meta.user || '—'}
+                </div>
+                <div class="pcdHr">{hr}</div>
+                {st.cls === 'standby' && <div class="pcdWork">Takes over if the pools above go down</div>}
+                <dl class="pcdStats">
+                  <dt title="Since the miner started">Accepted / rejected</dt>
+                  <dd>{fmtShares(stats)}</dd>
+                  <dt title="The pool's most recent accepted share">Last share</dt>
+                  <dd>{stats ? fmtAgo(stats.last_share_s) : '—'}</dd>
+                  <dt title="The highest difficulty a share for this pool reached since the miner started. A share at the network difficulty is a block.">
+                    Best share
+                  </dt>
+                  <dd class="pcdBest">{fmtDiff(stats?.best ?? 0)}</dd>
+                  <dt title="The share difficulty the pool set">Pool difficulty</dt>
+                  <dd>{stats?.difficulty ? stats.difficulty.toLocaleString() : '—'}</dd>
+                  <dt title="Connections opened again since boot">Reconnects</dt>
+                  <dd>{stats ? stats.reconnects.toLocaleString() : '—'}</dd>
+                </dl>
+              </div>
+            );
+          })}
+        </div>
+      </div>
       {visibleChains(info).length > 0 && (
         <div class="card hbs">
           <div class="ph">
@@ -430,40 +512,6 @@ export default function Dashboard({ shown }: DashboardProps) {
           })}
         </div>
       )}
-
-      <div class="card pools">
-        <div class="ph">
-          <div class="k">Pools</div>
-          <a class="plink" href="#config/pools">Configure</a>
-        </div>
-        <div class="ptr">
-          <span class="purl">URL</span>
-          <span>User</span>
-          <span>Accepted / Rejected</span>
-          <span>Difficulty</span>
-          <span>Status</span>
-        </div>
-        {[0, 1, 2].map((slot) => {
-          const st = poolState(slot);
-          const meta = poolCfg[slot];
-          const stats = info?.pool_stats?.[slot];
-          const reconnects = stats?.reconnects ? ` · ${stats.reconnects} reconnect${stats.reconnects === 1 ? '' : 's'}` : '';
-          return (
-            <div class={'pool ' + st.cls} key={slot}>
-              <span class="purl" title={meta ? (meta.sv2 ? 'Stratum V2' : 'Stratum V1') : undefined}>
-                {meta ? `${meta.host}:${meta.port} · ${meta.sv2 ? 'SV2' : 'SV1'}` : meta === null ? 'not configured' : ''}
-              </span>
-              <span>{meta?.user || '—'}</span>
-              <span>{fmtShares(stats)}</span>
-              <span>{stats?.difficulty ? stats.difficulty.toLocaleString() : '—'}</span>
-              <span class="ps" title={reconnects ? 'Connections opened again since boot' : undefined}>
-                <span class="pd" />
-                {st.text + reconnects}
-              </span>
-            </div>
-          );
-        })}
-      </div>
     </>
   );
 }

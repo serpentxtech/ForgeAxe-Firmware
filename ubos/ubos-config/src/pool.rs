@@ -171,6 +171,26 @@ impl PoolEntry {
         }
         Ok(())
     }
+
+    /// `SerpentX`: true when `other` names the same pool connection:
+    /// host, port, worker and protocol, password or pubkey included.
+    /// Only the weight may differ, and a weight never needs a new session.
+    #[must_use]
+    pub fn same_endpoint(&self, other: &PoolEntry) -> bool {
+        // Destructured so a field added to `PoolEntry` fails to compile
+        // here until someone decides whether it needs a new session.
+        let PoolEntry {
+            host,
+            port,
+            user,
+            protocol,
+            weight: _,
+        } = self;
+        *host == other.host
+            && *port == other.port
+            && *user == other.user
+            && *protocol == other.protocol
+    }
 }
 
 #[cfg(test)]
@@ -281,3 +301,7 @@ mod pubkey_serde_tests {
 #[cfg(test)]
 #[path = "tests/fee_slot.rs"]
 mod fee_slot_tests;
+
+#[cfg(test)]
+#[path = "tests/pool_endpoint.rs"]
+mod pool_endpoint_tests;
